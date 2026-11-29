@@ -59,16 +59,17 @@ a config file (see [Configuration](#configuration)).
 The examples use `npx locale-keysmith <command>`; with pnpm or yarn, `pnpm exec` or `yarn`
 work the same way.
 
-| Command                    | What it does                                                             |
-| -------------------------- | ------------------------------------------------------------------------ |
-| `init`                     | Write a starter `locale-keysmith.config.json` for this project.          |
-| `scan`                     | List the locale files that were found, with their inferred locale.       |
-| `health`                   | Run every check below plus extra keys, empty values and type mismatches. |
-| `missing`                  | List keys present in the source locale but missing from the others.      |
-| `unused`                   | List source-locale keys that no source file references.                  |
-| `sort`                     | Sort every locale file's keys alphabetically (nested too).               |
-| `remove-unused`            | Delete unused keys from every locale file.                               |
-| `translate --to <locales>` | Fill missing keys in target locales via Google Translate.                |
+| Command         | What it does                                                                           |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `init`          | Write a starter `locale-keysmith.config.json` for this project.                        |
+| `scan`          | List the locale files that were found, with their inferred locale.                     |
+| `health`        | Run every check below plus extra keys, empty values, type mismatches and placeholders. |
+| `missing`       | List keys present in the source locale but missing from the others.                    |
+| `unused`        | List source-locale keys that no source file references.                                |
+| `why <key>`     | Show where and how a key is used.                                                      |
+| `sort`          | Sort every locale file's keys alphabetically (nested too).                             |
+| `remove-unused` | Delete unused keys from every locale file.                                             |
+| `translate`     | Fill missing keys in target locales via Google Translate.                              |
 
 ### `init`
 
@@ -170,6 +171,27 @@ npx locale-keysmith unused
 
 Lists source-locale keys that are never referenced in your source files. See
 [Key usage detection](#key-usage-detection) for exactly what counts as "referenced".
+
+### `why`
+
+```bash
+npx locale-keysmith why cart.item_one
+npx locale-keysmith why account:title   # only the account namespace
+```
+
+Shows what keeps a key alive, so you can check what `unused` and `remove-unused` will do:
+
+```text
+cart.item_one (src/locales/en.json)
+  a plural or context form of "cart.item":
+    src/components/Cart.tsx:12
+  read as part of "cart":
+    src/pages/Checkout.tsx:40
+```
+
+Each reason lists the source lines, or the translations that nest the key with `$t()`. A
+key nothing uses is reported as `not used` and the command exits 1. `--json` prints the same
+as data.
 
 ### `sort`
 
@@ -275,7 +297,7 @@ Exit codes:
 | Code | Meaning                                                                           |
 | ---- | --------------------------------------------------------------------------------- |
 | `0`  | Nothing to report.                                                                |
-| `1`  | `missing`, `unused` or `health` found something.                                  |
+| `1`  | `missing`, `unused` or `health` found something, or `why` found no use.           |
 | `2`  | The command itself failed (invalid option or config, unreadable file, API error). |
 
 `scan`, `missing`, `unused` and `health` accept `--json` and print a machine-readable

@@ -23,8 +23,8 @@ import type { LocaleGroup } from "@/scanner";
 import { planTranslation, translateMissingKeys } from "@/translate";
 import type { TranslationResult } from "@/translate";
 import type { LocaleFile, LocaleLintConfig } from "@/types";
-import { collectCatalogUsage, findKeyUsage } from "@/usage";
-import type { KeyUsage } from "@/usage";
+import { collectCatalogUsage, explainKeyUsage, findKeyUsage, usageInNamespace } from "@/usage";
+import type { KeyUsage, UsageReason } from "@/usage";
 
 // 1 = the check found issues (missing/unused keys, unhealthy files); 2 = the command itself
 // failed (bad options or config, unreadable file, API error), so CI can tell the two apart.
@@ -421,6 +421,91 @@ program
     }
   });
 
+program
+  .command("why")
+  .description("Show where and how a key is used (exits 1 when nothing uses it)")
+  .argument("<key>", "A key of the source locale, e.g. cart.title (or common:cart.title)")
+  .option("--json", "Print the result as JSON")
+  .action(async (input: string, options: { json?: boolean }) => {
+    const config = loadConfig();
+    const groups = await loadGroups(config.sourceLocale);
+    const qualified = /^([A-Za-z0-9_-]+):(.+)$/.exec(input);
+    const found = groups.flatMap(({ source }) => {
+      const namespace = parseLocalePath(source.path)?.namespace;
+      const keys = new Set(flattenKeys(source.data));
+
+      if (keys.has(input)) {
+        return [{ source, key: input, namespace }];
+      }
+
+      return qualified && qualified[1] === namespace && keys.has(qualified[2])
+        ? [{ source, key: qualified[2], namespace }]
+        : [];
+    });
+
+    if (found.length === 0) {
+      throw new Error(`"${input}" is not a key in any "${config.sourceLocale}" locale file.`);
+    }
+
+    const usage = await loadUsage(groups, config, { references: true });
+    const results = found.map(({ source, key, namespace }) => {
+      const scoped = usageInNamespace(usage, namespace);
+
+      return {
+        source,
+        key,
+        ignored: filterIgnoredKeys([key], config.ignoreKeys).length === 0,
+        reasons: explainKeyUsage(key, scoped).map((reason) => ({
+          ...reason,
+          references: scoped.references?.get(reason.via) ?? []
+        }))
+      };
+    });
+
+    if (results.some((result) => result.reasons.length === 0 && !result.ignored)) {
+      process.exitCode = EXIT_ISSUES;
+    }
+
+    if (options.json) {
+      printJson({
+        results: results.map(({ source, key, ignored, reasons }) => ({
+          file: relativePath(source.path),
+          key,
+          used: reasons.length > 0,
+          ignored,
+          reasons: reasons.map((reason) => ({
+            ...reason,
+            references: reason.references.map((reference) => ({
+              ...reference,
+              file: relativePath(reference.file)
+            }))
+          }))
+        }))
+      });
+
+      return;
+    }
+
+    for (const { source, key, ignored, reasons } of results) {
+      console.log(chalk.bold(`${key} (${relativePath(source.path)})`));
+
+      for (const reason of reasons) {
+        console.log(`  ${describeReason(reason)}:`);
+
+        for (const reference of reason.references) {
+          const where = reference.from === undefined ? `:${reference.line}` : ` (in ${reference.from})`;
+          console.log(`    ${relativePath(reference.file)}${where}`);
+        }
+      }
+
+      if (ignored) {
+        console.log(chalk.dim("  matches ignoreKeys, so it is never reported or removed"));
+      } else if (reasons.length === 0) {
+        console.log(chalk.red("  not used: nothing references it, so remove-unused would delete it"));
+      }
+    }
+  });
+
 program.parseAsync().catch((error: unknown) => {
   if (error instanceof CommanderError) {
     // Commander has already printed the problem (or the help or version it was asked for).
@@ -504,6 +589,19 @@ function describePlaceholders({ placeholders }: HealthIssue): string {
   return parts.filter(Boolean).join("; ");
 }
 
+function describeReason({ kind, via }: UsageReason): string {
+  switch (kind) {
+    case "direct":
+      return "referenced directly";
+    case "object":
+      return `read as part of "${via}"`;
+    case "dynamic":
+      return `under "${via}", where keys are built at runtime`;
+    case "plural-or-context":
+      return `a plural or context form of "${via}"`;
+  }
+}
+
 function formatIssue(issue: HealthIssue, groups: LocaleGroup[]): string {
   const name = label(issue.file, groups);
 
@@ -529,9 +627,9 @@ function formatIssue(issue: HealthIssue, groups: LocaleGroup[]): string {
 async function loadUsage(
   groups: SourcedGroup[],
   config: LocaleLintConfig,
-  { required = false } = {}
+  { required = false, references = false } = {}
 ): Promise<KeyUsage> {
-  const usage = await findKeyUsage();
+  const usage = await findKeyUsage(process.cwd(), { references });
 
   if (usage.files === 0) {
     const message = `No source files match ${config.src.join(", ")}, so every key would look unused. Check "roots" or "src" in ${CONFIG_FILENAME}.`;
@@ -544,7 +642,7 @@ async function loadUsage(
   }
 
   for (const file of groups.flatMap((group) => [group.source, ...group.targets])) {
-    collectCatalogUsage(file.data, usage);
+    collectCatalogUsage(file.data, usage, file.path);
   }
 
   return usage;
