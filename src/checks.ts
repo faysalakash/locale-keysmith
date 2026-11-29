@@ -9,6 +9,8 @@ import type { KeyUsage } from "@/usage";
 const pluralKey = /^(.+?)_(ordinal_)?(zero|one|two|few|many|other)$/;
 const pluralCategories = ["zero", "one", "two", "few", "many", "other"];
 
+type Leaves = Array<[string, LocaleValue]>;
+
 // Plural categories per locale and cardinal/ordinal type; Intl.PluralRules is slow to build.
 const categoryCache = new Map<string, Set<string>>();
 
@@ -56,6 +58,15 @@ export function healthIssues(
   const { ignoreKeys } = config;
   const issues: HealthIssue[] = [];
   const keep = (keys: string[]): string[] => filterIgnoredKeys(keys, ignoreKeys);
+  // Every check reads the same leaves, so each file is walked once.
+  const walked = new Map<LocaleObject, Leaves>();
+  const leavesOf = (data: LocaleObject): Leaves => {
+    const leaves = walked.get(data) ?? leafEntries(data);
+    walked.set(data, leaves);
+
+    return leaves;
+  };
+  const keysOf = (data: LocaleObject): string[] => [...new Set(leavesOf(data).map(([key]) => key))];
 
   for (const file of missingLocaleFiles(groups, orphans, config)) {
     issues.push({ type: "missing-file", file });
@@ -66,27 +77,27 @@ export function healthIssues(
       issues.push({ type: "unsorted", file });
     }
 
-    for (const key of keep(duplicateKeys(file))) {
+    for (const key of keep(duplicateKeys(file, leavesOf(file.data)))) {
       issues.push({ type: "duplicate", file, key });
     }
   }
 
   for (const { source, targets } of groups) {
-    const sourceKeys = keep(flattenKeys(source.data));
+    const sourceKeys = keep(keysOf(source.data));
 
-    for (const key of keep(emptyValueKeys(source))) {
+    for (const key of keep(emptyValueKeys(source, leavesOf(source.data)))) {
       issues.push({ type: "empty", file: source, key });
     }
 
     for (const file of targets) {
-      const mismatches = typeMismatches(source.data, file.data).filter(
+      const mismatches = typeMismatches(source.data, file.data, leavesOf(source.data)).filter(
         (mismatch) => keep([mismatch.key]).length > 0
       );
       // A key with the wrong shape would also show up as missing/extra keys below it; report it once.
       const underMismatch = (key: string): boolean =>
         mismatches.some((mismatch) => key === mismatch.key || key.startsWith(`${mismatch.key}.`));
       const expected = expectedKeys(sourceKeys, file.locale);
-      const present = flattenKeys(file.data);
+      const present = keysOf(file.data);
 
       for (const mismatch of mismatches) {
         issues.push({ type: "type-mismatch", file, key: mismatch.key, kinds: mismatch });
@@ -100,11 +111,15 @@ export function healthIssues(
         issues.push({ type: "extra", file, key });
       }
 
-      for (const key of keep(emptyValueKeys(file))) {
+      for (const key of keep(emptyValueKeys(file, leavesOf(file.data)))) {
         issues.push({ type: "empty", file, key });
       }
 
-      for (const { key, ...placeholders } of placeholderMismatches(source.data, file.data)) {
+      for (const { key, ...placeholders } of placeholderMismatches(
+        source.data,
+        file.data,
+        leavesOf(file.data)
+      )) {
         if (keep([key]).length > 0) {
           issues.push({ type: "placeholder", file, key, placeholders });
         }
@@ -274,11 +289,11 @@ function extraIn(present: string[], expectedKeys: string[], sourceKeys: string[]
  * twice, and i18next only ever reads one of the two values. A key repeated in one JSON object
  * never reaches `data` (the parser keeps the last), so it comes from `duplicateMembers`.
  */
-export function duplicateKeys(file: LocaleFile): string[] {
+export function duplicateKeys(file: LocaleFile, leaves: Leaves = leafEntries(file.data)): string[] {
   const seen = new Set<string>();
   const duplicates = new Set<string>(file.duplicateMembers);
 
-  for (const [key] of leafEntries(file.data)) {
+  for (const [key] of leaves) {
     (seen.has(key) ? duplicates : seen).add(key);
   }
 
@@ -286,8 +301,8 @@ export function duplicateKeys(file: LocaleFile): string[] {
 }
 
 /** Keys whose value is an empty or whitespace-only string, or null. */
-export function emptyValueKeys(file: LocaleFile): string[] {
-  return leafEntries(file.data)
+export function emptyValueKeys(file: LocaleFile, leaves: Leaves = leafEntries(file.data)): string[] {
+  return leaves
     .filter(([, value]) => value === null || (typeof value === "string" && value.trim() === ""))
     .map(([key]) => key);
 }
@@ -296,10 +311,14 @@ export function emptyValueKeys(file: LocaleFile): string[] {
  * Keys that hold a different kind of value in the target than in the source. Keys are compared
  * as i18next reads them, so `{ "a.b": "x" }` and `{ "a": { "b": 1 } }` are the same key.
  */
-export function typeMismatches(source: LocaleObject, target: LocaleObject): TypeMismatch[] {
+export function typeMismatches(
+  source: LocaleObject,
+  target: LocaleObject,
+  sourceLeaves: Leaves = leafEntries(source)
+): TypeMismatch[] {
   const found = new Map<string, TypeMismatch>();
 
-  for (const [key, sourceValue] of leafEntries(source)) {
+  for (const [key, sourceValue] of sourceLeaves) {
     const targetValue = getValueByPath(target, key);
 
     if (targetValue !== undefined) {
@@ -337,10 +356,14 @@ export function typeMismatches(source: LocaleObject, target: LocaleObject): Type
  * in the source, or with `_other` when the source language lacks it; `{{count}}` may come and
  * go between plural forms ("One item" / "{{count}} items").
  */
-export function placeholderMismatches(source: LocaleObject, target: LocaleObject): PlaceholderMismatch[] {
+export function placeholderMismatches(
+  source: LocaleObject,
+  target: LocaleObject,
+  targetLeaves: Leaves = leafEntries(target)
+): PlaceholderMismatch[] {
   const mismatches: PlaceholderMismatch[] = [];
 
-  for (const [key, text] of leafEntries(target)) {
+  for (const [key, text] of targetLeaves) {
     const fallback = pluralFallbackKey(key);
     const sourceText = getValueByPath(source, key) ?? (fallback && getValueByPath(source, fallback));
 

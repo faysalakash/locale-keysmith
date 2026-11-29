@@ -4,8 +4,28 @@ import type { LocaleObject, LocaleValue } from "@/types";
 // `localeCompare()` follows the runtime locale, so CI and laptops could disagree.
 const collator = new Intl.Collator("en");
 
-export function isSorted(value: LocaleObject): boolean {
-  return JSON.stringify(value) === JSON.stringify(sortObjectKeys(value));
+/** Whether `sortObjectKeys` would leave every level's key order as it is. */
+export function isSorted(value: LocaleValue): boolean {
+  if (Array.isArray(value)) {
+    return value.every(isSorted);
+  }
+
+  if (!isPlainObject(value)) {
+    return true;
+  }
+
+  // Integer-like keys always come first in a JavaScript object, so only the others can be out of order.
+  const keys = Object.keys(value);
+  const ordered = keys.filter((key) => !isIndexKey(key));
+  const inOrder = ordered.every(
+    (key, index) => index === 0 || collator.compare(ordered[index - 1], key) <= 0
+  );
+
+  return inOrder && keys.every((key) => isSorted(value[key]));
+}
+
+function isIndexKey(key: string): boolean {
+  return /^(?:0|[1-9]\d*)$/.test(key) && Number(key) < 2 ** 32 - 1;
 }
 
 export function sortObjectKeys<T extends LocaleValue>(value: T): T {
