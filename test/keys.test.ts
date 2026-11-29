@@ -8,6 +8,7 @@ import {
   setValueByPath,
   sortObjectKeys
 } from "@/keys";
+import type { LocaleObject } from "@/types";
 
 describe("sortObjectKeys", () => {
   it("sorts nested keys", () => {
@@ -25,6 +26,14 @@ describe("sortObjectKeys", () => {
 
   it("uses a fixed, case-insensitive-first collation regardless of the runtime locale", () => {
     expect(Object.keys(sortObjectKeys({ b: 1, B: 2, a: 3, A: 4, ä: 5 }))).toEqual(["a", "A", "ä", "b", "B"]);
+  });
+
+  it("keeps a catalog key named __proto__ as an ordinary key", () => {
+    const sorted = sortObjectKeys(JSON.parse('{ "z": "1", "__proto__": { "a": "2" } }') as LocaleObject);
+
+    expect(Object.keys(sorted)).toEqual(["__proto__", "z"]);
+    expect(Object.getPrototypeOf(sorted)).toBe(Object.prototype);
+    expect(JSON.stringify(sorted)).toBe('{"__proto__":{"a":"2"},"z":"1"}');
   });
 
   it("returns primitives unchanged", () => {
@@ -96,6 +105,25 @@ describe("setValueByPath", () => {
     const target = { a: "scalar" };
     setValueByPath(target, "a.b", "x");
     expect(target).toEqual({ a: { b: "x" } });
+  });
+
+  it.each(["__proto__.polluted", "constructor.prototype.polluted", "a.__proto__.polluted"])(
+    "never writes to a shared prototype through %s",
+    (path) => {
+      const target: LocaleObject = {};
+      setValueByPath(target, path, "yes");
+
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+      expect(Object.getPrototypeOf(target)).toBe(Object.prototype);
+      expect(getValueByPath(target, path)).toBe("yes");
+    }
+  );
+
+  it("updates an own __proto__ key read from a catalog", () => {
+    const target = JSON.parse('{ "__proto__": { "title": "old" } }') as LocaleObject;
+    setValueByPath(target, "__proto__.title", "new");
+
+    expect(JSON.stringify(target)).toBe('{"__proto__":{"title":"new"}}');
   });
 
   it("updates an existing key that contains dots instead of nesting a duplicate", () => {
