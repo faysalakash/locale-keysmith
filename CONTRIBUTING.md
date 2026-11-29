@@ -75,4 +75,4 @@ For maintainers:
 4. If npm got the version but the release was not created, run the Publish workflow by hand
    on `main`. It creates the missing release for the commit npm recorded, after checking that
    the commit is on `main` and has that version. The workflow never publishes from another
-   branch or tag.
+   branch or tag: its publish job runs in the `npm` environment, which only accepts `main`.
