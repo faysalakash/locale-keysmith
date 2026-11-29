@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import chalk from "chalk";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
-import { absentLocaleFiles, healthIssues, missingKeys, removableKeys, unusedKeys } from "@/checks";
+import { healthIssues, missingKeys, missingLocaleFiles, removableKeys, unusedKeys } from "@/checks";
 import type { HealthIssue } from "@/checks";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
 import { detectConfig } from "@/init";
@@ -140,8 +140,8 @@ program
   .option("--json", "Print the result as JSON")
   .action(async (options: { json?: boolean }) => {
     const config = loadConfig();
-    const groups = await loadGroups(config.sourceLocale);
-    const absent = groups.flatMap((group) => absentLocaleFiles(group, config.locales));
+    const { groups, orphans } = await loadAllGroups(config.sourceLocale);
+    const absent = missingLocaleFiles(groups, orphans, config);
     const results = groups.flatMap(({ source, targets }) => {
       const sourceKeys = filterIgnoredKeys(flattenKeys(source.data), config.ignoreKeys);
 
@@ -233,8 +233,8 @@ program
   .option("--json", "Print the result as JSON")
   .action(async (options: { json?: boolean }) => {
     const config = loadConfig();
-    const groups = await loadGroups(config.sourceLocale);
-    const issues = healthIssues(groups, config, await loadUsage(groups, config));
+    const { groups, orphans } = await loadAllGroups(config.sourceLocale);
+    const issues = healthIssues(groups, config, await loadUsage(groups, config), orphans);
 
     if (issues.length > 0) {
       process.exitCode = EXIT_ISSUES;
@@ -514,21 +514,27 @@ type SourcedGroup = LocaleGroup & { source: LocaleFile };
 
 /** Locale files grouped by what they translate; groups without a source file are skipped. */
 async function loadGroups(sourceLocale: string): Promise<SourcedGroup[]> {
-  const groups = groupLocaleFiles(await loadLocaleFiles(), sourceLocale);
-  const sourced = groups.filter((group): group is SourcedGroup => group.source !== undefined);
+  return (await loadAllGroups(sourceLocale)).groups;
+}
 
-  if (sourced.length === 0) {
+/** The groups with a source file, and the `orphans` without one (whose keys are not compared). */
+async function loadAllGroups(
+  sourceLocale: string
+): Promise<{ groups: SourcedGroup[]; orphans: LocaleGroup[] }> {
+  const all = groupLocaleFiles(await loadLocaleFiles(), sourceLocale);
+  const groups = all.filter((group): group is SourcedGroup => group.source !== undefined);
+  const orphans = all.filter((group) => group.source === undefined);
+
+  if (groups.length === 0) {
     throw new Error(`Source locale "${sourceLocale}" was not found.`);
   }
 
-  for (const group of groups) {
-    if (!group.source) {
-      const where = relativePath(group.id);
-      console.warn(chalk.yellow(`skipped ${where}: no "${sourceLocale}" file to compare against`));
-    }
+  for (const group of orphans) {
+    const where = relativePath(group.id);
+    console.warn(chalk.yellow(`skipped ${where}: no "${sourceLocale}" file to compare against`));
   }
 
-  return sourced;
+  return { groups, orphans };
 }
 
 function parseLocale(value: string): string {

@@ -7,6 +7,7 @@ import {
   expectedKeys,
   extraKeys,
   missingKeys,
+  missingLocaleFiles,
   placeholderMismatches,
   withPluralForms,
   pluralFallbackKey,
@@ -227,6 +228,22 @@ describe("absentLocaleFiles", () => {
       { path: join("locales", "fr", "checkout.json"), locale: "fr", format: "json", data: {} }
     ]);
     expect(absentLocaleFiles({ source, targets: [] }, [])).toEqual([]);
+  });
+});
+
+describe("missingLocaleFiles", () => {
+  const german = { ...localeFile("de", {}), path: join("locales", "de", "account.json") };
+  const config = { sourceLocale: "en", locales: ["de", "fr"] };
+
+  it("requires the source file of a set that only has translations", () => {
+    expect(missingLocaleFiles([], [{ targets: [german] }], config).map((file) => file.path)).toEqual([
+      join("locales", "en", "account.json"),
+      join("locales", "fr", "account.json")
+    ]);
+  });
+
+  it("requires nothing without locales", () => {
+    expect(missingLocaleFiles([], [{ targets: [german] }], { sourceLocale: "en", locales: [] })).toEqual([]);
   });
 });
 
