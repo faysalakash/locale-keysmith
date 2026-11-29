@@ -182,24 +182,38 @@ export function expectedKeys(sourceKeys: string[], targetLocale: string): string
 }
 
 /**
- * `keys` plus every plural form of the complete plural families among them, so removing
- * English `item_one`/`item_other` also removes Polish `item_few` and `item_many`.
+ * `keys` plus every plural form of the plural families among them that are complete: every
+ * form of the family in `allKeys` is in `keys`. Removing English `item_one`/`item_other`
+ * also removes Polish `item_few` and `item_many`, but not while `item_one` is still kept.
  */
-export function withPluralForms(keys: string[]): string[] {
+export function withPluralForms(keys: string[], allKeys: string[] = keys): string[] {
   const available = new Set(keys);
   const result = new Set(keys);
 
   for (const key of keys) {
     const plural = parsePluralKey(key, available);
+    const forms = plural ? pluralCategories.map((category) => `${plural.stem}${category}`) : [];
 
-    if (plural) {
-      for (const category of pluralCategories) {
-        result.add(`${plural.stem}${category}`);
-      }
+    if (allKeys.every((other) => !forms.includes(other) || available.has(other))) {
+      forms.forEach((form) => result.add(form));
     }
   }
 
   return [...result];
+}
+
+/**
+ * What `remove-unused` deletes for one source file and its translations: the unused keys, plus
+ * the other plural forms of families unused as a whole. A form that is still read is kept.
+ */
+export function removableKeys(source: LocaleFile, ignoreKeys: string[], usage: KeyUsage): string[] {
+  const scoped = usageInNamespace(usage, parseLocalePath(source.path)?.namespace);
+  const unused = unusedKeys(source, ignoreKeys, usage);
+  const expanded = withPluralForms(unused, flattenKeys(source.data)).filter(
+    (key) => unused.includes(key) || !isKeyUsed(key, scoped)
+  );
+
+  return filterIgnoredKeys(expanded, ignoreKeys);
 }
 
 /** Expected keys the target lacks. Ignore patterns apply to the target's own plural forms too. */

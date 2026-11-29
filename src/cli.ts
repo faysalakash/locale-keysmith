@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import chalk from "chalk";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
-import { absentLocaleFiles, healthIssues, missingKeys, unusedKeys, withPluralForms } from "@/checks";
+import { absentLocaleFiles, healthIssues, missingKeys, removableKeys, unusedKeys } from "@/checks";
 import type { HealthIssue } from "@/checks";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
 import { detectConfig } from "@/init";
@@ -302,9 +302,8 @@ program
         console.log(`  ${key}`);
       }
 
-      // Only files that translate this source, never unrelated locale files. English
-      // item_one/item_other unused means Polish item_few/item_many go too.
-      const keys = filterIgnoredKeys(withPluralForms(unused), config.ignoreKeys);
+      // Only files that translate this source, never unrelated locale files.
+      const keys = removableKeys(group.source, config.ignoreKeys, usage);
       changes.push(...planRemoval([group.source, ...group.targets], keys));
     }
 

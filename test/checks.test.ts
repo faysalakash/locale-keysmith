@@ -8,6 +8,7 @@ import {
   extraKeys,
   missingKeys,
   placeholderMismatches,
+  withPluralForms,
   pluralFallbackKey,
   typeMismatches
 } from "@/checks";
@@ -197,6 +198,23 @@ describe("placeholderMismatches", () => {
     expect(placeholderMismatches(source, { cart: { item_few: "{{cnt}} przedmioty" } })).toEqual([
       { key: "cart.item_few", missing: [], unexpected: ["{{cnt}}"] }
     ]);
+  });
+});
+
+describe("withPluralForms", () => {
+  it("adds every form of a plural family that is unused as a whole", () => {
+    expect(withPluralForms(["item_one", "item_other"]).sort()).toEqual([
+      "item_few",
+      "item_many",
+      "item_one",
+      "item_other",
+      "item_two",
+      "item_zero"
+    ]);
+  });
+
+  it("adds nothing while another form of the family is kept", () => {
+    expect(withPluralForms(["item_other"], ["item_one", "item_other"])).toEqual(["item_other"]);
   });
 });
 
