@@ -11,6 +11,9 @@ jobs:
     # PR) or when triggered manually. A manual run on another branch or tag publishes nothing.
     if: "${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'chore: release')) }}"
     runs-on: ubuntu-latest
+    # The "npm" environment only accepts deployments from main, a second guard next to the
+    # condition above that GitHub enforces whatever this file says.
+    environment: npm
     permissions:
       contents: read
       id-token: write # required for npm OIDC trusted publishing
