@@ -14,13 +14,11 @@ export function sortObjectKeys<T extends LocaleValue>(value: T): T {
   }
 
   if (isPlainObject(value)) {
-    const sorted = Object.keys(value)
-      .sort(collator.compare)
-      .reduce<LocaleObject>((result, key) => {
-        result[key] = sortObjectKeys(value[key]);
+    const sorted: LocaleObject = {};
 
-        return result;
-      }, {});
+    for (const key of Object.keys(value).sort(collator.compare)) {
+      setOwn(sorted, key, sortObjectKeys(value[key]));
+    }
 
     return sorted as T;
   }
@@ -62,7 +60,7 @@ export function setValueByPath(value: LocaleObject, path: string, nextValue: Loc
 
   if (existing) {
     const parent = existing.slice(0, -1).reduce((current, key) => current[key] as LocaleObject, value);
-    parent[existing.at(-1) as string] = nextValue;
+    setOwn(parent, existing.at(-1) as string, nextValue);
 
     return;
   }
@@ -70,16 +68,17 @@ export function setValueByPath(value: LocaleObject, path: string, nextValue: Loc
   let current = value;
 
   for (const segment of segments.slice(0, -1)) {
-    const child = current[segment];
+    // Only own properties: an inherited `__proto__` or `constructor` must never be walked into.
+    const child = Object.hasOwn(current, segment) ? current[segment] : undefined;
 
     if (!isPlainObject(child)) {
-      current[segment] = {};
+      setOwn(current, segment, {});
     }
 
     current = current[segment] as LocaleObject;
   }
 
-  current[segments.at(-1) as string] = nextValue;
+  setOwn(current, segments.at(-1) as string, nextValue);
 }
 
 export function deleteValueByPath(value: LocaleObject, path: string): void {
@@ -151,6 +150,14 @@ function keyPaths(value: LocaleObject, prefix: string): string[] {
 
     return [path];
   });
+}
+
+/**
+ * Creates or replaces an own data property. Plain assignment of `__proto__` would change the
+ * object's prototype instead of storing a catalog key of that name.
+ */
+function setOwn(object: LocaleObject, key: string, value: LocaleValue): void {
+  Object.defineProperty(object, key, { value, writable: true, enumerable: true, configurable: true });
 }
 
 function isPlainObject(value: unknown): value is LocaleObject {
