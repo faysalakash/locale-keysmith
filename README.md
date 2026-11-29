@@ -214,7 +214,8 @@ npx locale-keysmith remove-unused --write      # delete unused keys and re-sort
 Removes unused keys from **every** locale file (not just the source), then re-sorts them.
 When a whole plural family is unused, the forms only other languages have (Polish
 `item_few`, `item_many`) are removed with it.
-It lists every key it removes; without `--write` it only lists the keys that would be removed.
+It lists every key it removes and how many keys each file loses; without `--write` it lists
+exactly what `--write` would do, and nothing is written until every change is worked out.
 `--dry-run` and `--write` cannot be combined.
 
 > **Warning:** `--write` deletes translations. Commit your work first and read the list it prints: a key

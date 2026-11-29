@@ -738,8 +738,12 @@ describe("cli remove-unused --write", () => {
       { ignoreKeys: ["item_many"] }
     );
 
-    await cli(project, ["remove-unused", "--write"]);
+    const preview = await cli(project, ["remove-unused"]);
+    const write = await cli(project, ["remove-unused", "--write"]);
 
+    expect(preview).toContain(`would remove 2 keys from ${join("locales", "en.json")}`);
+    expect(preview).toContain(`would remove 3 keys from ${join("locales", "pl.json")}`);
+    expect(write.replaceAll("would remove", "removed")).toBe(preview.replaceAll("would remove", "removed"));
     expect(await readJson(join(project, "locales", "en.json"))).toEqual({ kept: "Kept" });
     expect(await readJson(join(project, "locales", "pl.json"))).toEqual({ item_many: "b", kept: "Zostaje" });
   });

@@ -48,6 +48,7 @@ pnpm run check       # lint + format:check + build + test (what CI runs)
 | `src/init.ts`         | Config detection for `init`                                        |
 | `src/keys.ts`         | Key paths: flatten, get, set, delete, sort                         |
 | `src/locale-path.ts`  | Recognising locale codes in file and folder names                  |
+| `src/plan.ts`         | The file changes `sort` and `remove-unused` preview and then write |
 | `src/placeholders.ts` | Finding and comparing `{{name}}`, ICU, tag and `$t()` placeholders |
 | `src/parser.ts`       | Reading and writing JSON/YAML, keeping formatting                  |
 | `src/scanner.ts`      | Finding locale files and grouping translations                     |

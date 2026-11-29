@@ -8,15 +8,10 @@ import { absentLocaleFiles, healthIssues, missingKeys, unusedKeys, withPluralFor
 import type { HealthIssue } from "@/checks";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
 import { detectConfig } from "@/init";
-import {
-  deleteValueByPath,
-  filterIgnoredKeys,
-  flattenKeys,
-  getValueByPath,
-  isSorted,
-  sortObjectKeys
-} from "@/keys";
+import { filterIgnoredKeys, flattenKeys, getValueByPath, sortObjectKeys } from "@/keys";
 import { assertWritable, readLocaleFile, writeLocaleFile } from "@/parser";
+import { applyChanges, planRemoval, planSort } from "@/plan";
+import type { FileChange } from "@/plan";
 import { isLocaleCode, localeFilePath, parseLocalePath } from "@/locale-path";
 import { groupLocaleFiles, loadLocaleFiles, scanTranslationFiles } from "@/scanner";
 import type { LocaleGroup } from "@/scanner";
@@ -120,21 +115,19 @@ program
   .description("Sort locale keys alphabetically")
   .option("--write", "Write changes to disk")
   .action(async (options: { write?: boolean }) => {
-    const unsorted = (await loadLocaleFiles()).filter((file) => !isSorted(file.data));
+    const changes = planSort(await loadLocaleFiles());
 
-    if (unsorted.length === 0) {
+    if (changes.length === 0) {
       console.log(chalk.green("All locale files are already sorted."));
 
       return;
     }
 
-    for (const file of unsorted) {
-      file.data = sortObjectKeys(file.data);
+    if (options.write) {
+      applyChanges(changes, saveFile);
+    }
 
-      if (options.write) {
-        saveFile(file);
-      }
-
+    for (const { file } of changes) {
       console.log(`${options.write ? "sorted" : "would sort"} ${file.path}`);
     }
   });
@@ -288,12 +281,11 @@ program
     const config = loadConfig();
     const groups = await loadGroups(config.sourceLocale);
     const usage = await loadUsage(groups, config, { required: true });
+    const changes: FileChange[] = [];
     let total = 0;
 
     for (const group of groups) {
       const unused = unusedKeys(group.source, config.ignoreKeys, usage);
-      // English item_one/item_other unused means Polish item_few/item_many go too.
-      const removed = filterIgnoredKeys(withPluralForms(unused), config.ignoreKeys);
 
       if (unused.length === 0) {
         continue;
@@ -310,20 +302,10 @@ program
         console.log(`  ${key}`);
       }
 
-      // Only touch files that translate this source, never unrelated locale files.
-      for (const file of [group.source, ...group.targets]) {
-        for (const key of removed) {
-          // A key written twice (`"a.b"` and `a` → `b`) is removed in both places.
-          while (getValueByPath(file.data, key) !== undefined) {
-            deleteValueByPath(file.data, key);
-          }
-        }
-        file.data = sortObjectKeys(file.data);
-
-        if (options.write) {
-          saveFile(file);
-        }
-      }
+      // Only files that translate this source, never unrelated locale files. English
+      // item_one/item_other unused means Polish item_few/item_many go too.
+      const keys = filterIgnoredKeys(withPluralForms(unused), config.ignoreKeys);
+      changes.push(...planRemoval([group.source, ...group.targets], keys));
     }
 
     if (total === 0) {
@@ -332,7 +314,18 @@ program
       return;
     }
 
-    console.log(`${options.write ? "removed" : "would remove"} ${total} unused keys`);
+    if (options.write) {
+      applyChanges(changes, saveFile);
+    }
+
+    const verb = options.write ? "removed" : "would remove";
+
+    for (const { file, removed } of changes.filter((change) => change.removed.length > 0)) {
+      const count = `${removed.length} key${removed.length === 1 ? "" : "s"}`;
+      console.log(chalk.dim(`${verb} ${count} from ${relativePath(file.path)}`));
+    }
+
+    console.log(`${verb} ${total} unused keys`);
   });
 
 program
