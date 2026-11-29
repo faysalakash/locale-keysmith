@@ -1014,6 +1014,38 @@ describe("cli required locales", () => {
     expect(health).toContain("1 issue found.");
   });
 
+  it("reports a missing source file even though its translations exist", async () => {
+    const project = await createNamespacedProject();
+    await writeFile(join(project, "locales", "de", "checkout.json"), '{\n  "pay": "Bezahlen"\n}\n');
+    await writeFile(join(project, "locales", "de", "account.json"), '{\n  "title": "Konto"\n}\n');
+    const account = join("locales", "en", "account.json");
+
+    const missing = await runCli(project, "missing", "--json");
+    const health = JSON.parse(await cli(project, ["health", "--json"], 1)) as { issues: unknown[] };
+
+    expect(missing.code).toBe(1);
+    expect(JSON.parse(missing.stdout)).toEqual({
+      missingFiles: [{ file: account, locale: "en" }],
+      missing: []
+    });
+    expect(health.issues).toEqual([{ type: "missing-file", file: account, locale: "en" }]);
+  });
+
+  it("only warns about a set without a source file when no locales are required", async () => {
+    const project = await createNamespacedProject();
+    await writeFile(
+      join(project, "locale-keysmith.config.json"),
+      JSON.stringify({ roots: ["locales", "src"] })
+    );
+    await writeFile(join(project, "locales", "de", "checkout.json"), '{\n  "pay": "Bezahlen"\n}\n');
+    await writeFile(join(project, "locales", "de", "account.json"), '{\n  "title": "Konto"\n}\n');
+
+    const { stderr, code } = await runCli(project, "missing");
+
+    expect(code).toBe(0);
+    expect(stderr).toContain('no "en" file to compare against');
+  });
+
   it("is satisfied once every locale has its file", async () => {
     const project = await createNamespacedProject();
     await writeFile(join(project, "locales", "de", "checkout.json"), '{\n  "pay": "Bezahlen"\n}\n');

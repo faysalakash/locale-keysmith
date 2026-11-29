@@ -155,8 +155,9 @@ npx locale-keysmith missing
 Lists, per non-source locale, the keys that exist in the source locale but are absent.
 
 With `locales` in the config, it also lists translation files that do not exist at all, such
-as a `de/checkout.json` that was never created or was deleted. Without it, only files that
-exist are compared.
+as a `de/checkout.json` that was never created or was deleted, including a source file such as
+`en/account.json` whose translations still exist. Without it, only files that exist are
+compared, and a set of translations with no source file is skipped with a warning.
 
 Plural keys follow each language's plural rules, as i18next does: English `item_one` /
 `item_other` means Polish needs `item_one`, `item_few`, `item_many` and `item_other`, while

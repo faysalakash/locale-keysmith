@@ -49,16 +49,16 @@ export interface PlaceholderMismatch {
 /** Every issue `health` reports for groups of a source file and its translations. */
 export function healthIssues(
   groups: Array<{ source: LocaleFile; targets: LocaleFile[] }>,
-  { ignoreKeys, locales }: Pick<LocaleLintConfig, "ignoreKeys" | "locales">,
-  usage: KeyUsage
+  config: Pick<LocaleLintConfig, "sourceLocale" | "ignoreKeys" | "locales">,
+  usage: KeyUsage,
+  orphans: Array<{ targets: LocaleFile[] }> = []
 ): HealthIssue[] {
+  const { ignoreKeys } = config;
   const issues: HealthIssue[] = [];
   const keep = (keys: string[]): string[] => filterIgnoredKeys(keys, ignoreKeys);
 
-  for (const group of groups) {
-    for (const file of absentLocaleFiles(group, locales)) {
-      issues.push({ type: "missing-file", file });
-    }
+  for (const file of missingLocaleFiles(groups, orphans, config)) {
+    issues.push({ type: "missing-file", file });
   }
 
   for (const file of groups.flatMap((group) => [group.source, ...group.targets])) {
@@ -124,19 +124,40 @@ export function healthIssues(
  * would have (`locales/de/checkout.json` next to `locales/en/checkout.json`).
  */
 export function absentLocaleFiles(
-  { source, targets }: { source: LocaleFile; targets: LocaleFile[] },
+  { source, targets }: { source?: LocaleFile; targets: LocaleFile[] },
   locales: string[]
 ): LocaleFile[] {
-  const present = new Set([source, ...targets].map((file) => file.locale));
+  const files = source ? [source, ...targets] : targets;
+  const present = new Set(files.map((file) => file.locale));
 
-  return locales
+  return [...new Set(locales)]
     .filter((locale) => !present.has(locale))
     .map((locale) => ({
-      path: localeFilePath(source.path, locale),
+      path: localeFilePath(files[0].path, locale),
       locale,
-      format: source.format,
+      format: files[0].format,
       data: {}
     }));
+}
+
+/**
+ * Every file the required `locales` call for that does not exist. A set of translations
+ * without its source file (`orphans`) is missing that file too; without `locales` nothing is
+ * required.
+ */
+export function missingLocaleFiles(
+  groups: Array<{ source: LocaleFile; targets: LocaleFile[] }>,
+  orphans: Array<{ targets: LocaleFile[] }>,
+  { sourceLocale, locales }: Pick<LocaleLintConfig, "sourceLocale" | "locales">
+): LocaleFile[] {
+  if (locales.length === 0) {
+    return [];
+  }
+
+  return [
+    ...groups.flatMap((group) => absentLocaleFiles(group, locales)),
+    ...orphans.flatMap((group) => absentLocaleFiles(group, [sourceLocale, ...locales]))
+  ];
 }
 
 /** Source keys no code or translation reads, judged within the file's own namespace. */
