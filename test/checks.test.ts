@@ -1,5 +1,7 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  absentLocaleFiles,
   duplicateKeys,
   emptyValueKeys,
   expectedKeys,
@@ -146,6 +148,18 @@ describe("typeMismatches across key layouts", () => {
     expect(typeMismatches({ menu: { open: "Open", close: "Close" } }, { menu: "Menu" })).toEqual([
       { key: "menu", source: "object", target: "string" }
     ]);
+  });
+});
+
+describe("absentLocaleFiles", () => {
+  it("lists the files a group lacks, at the path each would have", () => {
+    const source = { ...localeFile("en", {}), path: join("locales", "en", "checkout.json") };
+    const german = { ...localeFile("de", {}), path: join("locales", "de", "checkout.json") };
+
+    expect(absentLocaleFiles({ source, targets: [german] }, ["en", "de", "fr"])).toEqual([
+      { path: join("locales", "fr", "checkout.json"), locale: "fr", format: "json", data: {} }
+    ]);
+    expect(absentLocaleFiles({ source, targets: [] }, [])).toEqual([]);
   });
 });
 

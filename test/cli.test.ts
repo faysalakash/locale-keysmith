@@ -794,6 +794,18 @@ describe("cli translate --write", () => {
     }
   });
 
+  it("translates into the configured locales when --to is left out", async () => {
+    const project = await createProject(
+      { "locales/en/common.json": '{ "a": "Hello" }', "locales/de/common.json": '{ "a": "Hallo" }' },
+      { locales: ["en", "de", "fr"] }
+    );
+    const { code } = await runCliWithEnv(project, fakeProvider, "translate", "--write");
+
+    expect(code).toBe(0);
+    expect(await readJson(join(project, "locales", "fr", "common.json"))).toEqual({ a: "fr: Hello" });
+    expect(await readJson(join(project, "locales", "de", "common.json"))).toEqual({ a: "Hallo" });
+  });
+
   it("refuses to replace an existing target that the globs exclude", async () => {
     const german = '{\n  "a": "Hallo von Hand",\n  "onlyGerman": "Nur hier"\n}\n';
     const log = join(tmpdir(), `locale-keysmith-requests-${process.pid}-excluded.log`);
@@ -909,6 +921,47 @@ describe("cli translate --write", () => {
   });
 });
 
+describe("cli required locales", () => {
+  async function createNamespacedProject(): Promise<string> {
+    const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
+    const files: Record<string, string> = {
+      "locale-keysmith.config.json": JSON.stringify({ roots: ["locales", "src"], locales: ["en", "de"] }),
+      "locales/en/common.json": '{\n  "a": "Hello"\n}\n',
+      "locales/de/common.json": '{\n  "a": "Hallo"\n}\n',
+      "locales/en/checkout.json": '{\n  "pay": "Pay"\n}\n',
+      "src/app.ts": 't("a"); t("pay");'
+    };
+
+    for (const [path, contents] of Object.entries(files)) {
+      await mkdir(dirname(join(project, path)), { recursive: true });
+      await writeFile(join(project, path), contents);
+    }
+
+    return project;
+  }
+
+  it("reports a translation file that does not exist", async () => {
+    const project = await createNamespacedProject();
+    const checkout = join("locales", "de", "checkout.json");
+
+    const text = await cli(project, ["missing"], 1);
+    const json = JSON.parse(await cli(project, ["missing", "--json"], 1)) as unknown;
+    const health = await cli(project, ["health"], 1);
+
+    expect(text).toContain(`no file: ${checkout} does not exist`);
+    expect(json).toEqual({ missingFiles: [{ file: checkout, locale: "de" }], missing: [] });
+    expect(health).toContain(`missing-file de ${checkout}`);
+    expect(health).toContain("1 issue found.");
+  });
+
+  it("is satisfied once every locale has its file", async () => {
+    const project = await createNamespacedProject();
+    await writeFile(join(project, "locales", "de", "checkout.json"), '{\n  "pay": "Bezahlen"\n}\n');
+
+    expect(await cli(project, ["health"])).toContain("All locale files are healthy.");
+  });
+});
+
 describe("cli usage errors", () => {
   it("never writes when --dry-run and --write are both given", async () => {
     const project = await createProjectCopy();
@@ -924,7 +977,7 @@ describe("cli usage errors", () => {
   it.each([
     [[","], "Name at least one locale"],
     [["de,xx!"], '"xx!" is not a locale code'],
-    [[], "required option '--to <locales>' not specified"]
+    [[], 'Name the target locales with --to, or list them in "locales"']
   ])("rejects translate --to %j before doing any work", async (to, message) => {
     const project = await createProjectCopy();
     const { stdout, stderr, code } = await runCli(

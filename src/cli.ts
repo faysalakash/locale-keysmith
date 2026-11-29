@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import chalk from "chalk";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
-import { healthIssues, missingKeys, unusedKeys, withPluralForms } from "@/checks";
+import { absentLocaleFiles, healthIssues, missingKeys, unusedKeys, withPluralForms } from "@/checks";
 import type { HealthIssue } from "@/checks";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
 import { detectConfig } from "@/init";
@@ -141,29 +141,38 @@ program
 
 program
   .command("missing")
-  .description("Find keys missing from non-source locales (exits 1 when any are missing)")
+  .description(
+    "Find keys missing from non-source locales, and files missing for the configured locales (exits 1 when any are missing)"
+  )
   .option("--json", "Print the result as JSON")
   .action(async (options: { json?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(config.sourceLocale);
+    const absent = groups.flatMap((group) => absentLocaleFiles(group, config.locales));
     const results = groups.flatMap(({ source, targets }) => {
       const sourceKeys = filterIgnoredKeys(flattenKeys(source.data), config.ignoreKeys);
 
       return targets.map((file) => ({ file, missing: missingKeys(sourceKeys, file, config.ignoreKeys) }));
     });
 
-    if (results.some((result) => result.missing.length > 0)) {
+    if (absent.length > 0 || results.some((result) => result.missing.length > 0)) {
       process.exitCode = EXIT_ISSUES;
     }
 
     if (options.json) {
       printJson({
+        missingFiles: absent.map((file) => ({ file: relativePath(file.path), locale: file.locale })),
         missing: results.flatMap(({ file, missing }) =>
           missing.map((key) => ({ file: relativePath(file.path), locale: file.locale, key }))
         )
       });
 
       return;
+    }
+
+    for (const file of absent) {
+      console.log(chalk.bold(label(file, groups)));
+      console.log(chalk.red(`  no file: ${relativePath(file.path)} does not exist`));
     }
 
     for (const { file, missing } of results) {
@@ -232,7 +241,7 @@ program
   .action(async (options: { json?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(config.sourceLocale);
-    const issues = healthIssues(groups, config.ignoreKeys, await loadUsage(groups, config));
+    const issues = healthIssues(groups, config, await loadUsage(groups, config));
 
     if (issues.length > 0) {
       process.exitCode = EXIT_ISSUES;
@@ -327,14 +336,24 @@ program
 program
   .command("translate")
   .description("Translate missing keys from the source locale")
-  .requiredOption("--to <locales>", "Comma-separated target locales", parseLocaleList)
+  .option(
+    "--to <locales>",
+    "Comma-separated target locales (default: locales from the config)",
+    parseLocaleList
+  )
   .option("--from <locale>", "Source locale (default: sourceLocale from the config)", parseLocale)
   .option("--write", "Write changes to disk")
-  .action(async (options: { to: string[]; from?: string; write?: boolean }) => {
+  .action(async (options: { to?: string[]; from?: string; write?: boolean }) => {
     const config = loadConfig();
+    const to = options.to ?? config.locales;
+
+    if (to.length === 0) {
+      throw new Error('Name the target locales with --to, or list them in "locales" in the config.');
+    }
+
     const groups = await loadGroups(options.from ?? config.sourceLocale);
     const jobs = groups.flatMap(({ source, targets }) =>
-      options.to
+      to
         .filter((locale) => locale !== source.locale)
         .map((locale) => ({
           source,
@@ -486,6 +505,8 @@ function formatIssue(issue: HealthIssue, groups: LocaleGroup[]): string {
       return `${chalk.red("type-mismatch")} ${name} ${issue.key} (${issue.kinds?.source} in the source, ${issue.kinds?.target} here)`;
     case "empty":
       return `${chalk.yellow("empty")} ${name} ${issue.key}`;
+    case "missing-file":
+      return `${chalk.red("missing-file")} ${issue.file.locale} ${relativePath(issue.file.path)}`;
     default:
       return `${chalk.red(issue.type)} ${name} ${issue.key}`;
   }

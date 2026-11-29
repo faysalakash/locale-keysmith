@@ -1,6 +1,6 @@
 import { filterIgnoredKeys, flattenKeys, getValueByPath, isSorted, leafEntries } from "@/keys";
-import { parseLocalePath } from "@/locale-path";
-import type { LocaleFile, LocaleObject, LocaleValue } from "@/types";
+import { localeFilePath, parseLocalePath } from "@/locale-path";
+import type { LocaleFile, LocaleLintConfig, LocaleObject, LocaleValue } from "@/types";
 import { isKeyUsed, usageInNamespace } from "@/usage";
 import type { KeyUsage } from "@/usage";
 
@@ -19,7 +19,7 @@ export interface TypeMismatch {
 }
 
 export type HealthIssueType =
-  "unsorted" | "duplicate" | "missing" | "extra" | "empty" | "type-mismatch" | "unused";
+  "unsorted" | "duplicate" | "missing-file" | "missing" | "extra" | "empty" | "type-mismatch" | "unused";
 
 export interface HealthIssue {
   type: HealthIssueType;
@@ -32,11 +32,17 @@ export interface HealthIssue {
 /** Every issue `health` reports for groups of a source file and its translations. */
 export function healthIssues(
   groups: Array<{ source: LocaleFile; targets: LocaleFile[] }>,
-  ignoreKeys: string[],
+  { ignoreKeys, locales }: Pick<LocaleLintConfig, "ignoreKeys" | "locales">,
   usage: KeyUsage
 ): HealthIssue[] {
   const issues: HealthIssue[] = [];
   const keep = (keys: string[]): string[] => filterIgnoredKeys(keys, ignoreKeys);
+
+  for (const group of groups) {
+    for (const file of absentLocaleFiles(group, locales)) {
+      issues.push({ type: "missing-file", file });
+    }
+  }
 
   for (const file of groups.flatMap((group) => [group.source, ...group.targets])) {
     if (!isSorted(file.data)) {
@@ -88,6 +94,26 @@ export function healthIssues(
   }
 
   return issues;
+}
+
+/**
+ * The files a group lacks for the required `locales`, as empty locale files at the path each
+ * would have (`locales/de/checkout.json` next to `locales/en/checkout.json`).
+ */
+export function absentLocaleFiles(
+  { source, targets }: { source: LocaleFile; targets: LocaleFile[] },
+  locales: string[]
+): LocaleFile[] {
+  const present = new Set([source, ...targets].map((file) => file.locale));
+
+  return locales
+    .filter((locale) => !present.has(locale))
+    .map((locale) => ({
+      path: localeFilePath(source.path, locale),
+      locale,
+      format: source.format,
+      data: {}
+    }));
 }
 
 /** Source keys no code or translation reads, judged within the file's own namespace. */
