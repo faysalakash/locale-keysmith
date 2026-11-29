@@ -413,6 +413,33 @@ describe("cli", () => {
     );
   });
 
+  it("reports a translation that lost a placeholder via health", async () => {
+    const project = await createHealthyProject();
+    await writeFile(
+      join(project, "locales", "en.json"),
+      '{\n  "greeting": {\n    "hello": "Hello {{name}}"\n  }\n}\n'
+    );
+    await writeFile(
+      join(project, "locales", "de.json"),
+      '{\n  "greeting": {\n    "hello": "Hallo {{nmae}}"\n  }\n}\n'
+    );
+
+    const text = await cli(project, ["health"], 1);
+    const { issues } = JSON.parse(await cli(project, ["health", "--json"], 1)) as { issues: unknown[] };
+
+    expect(text).toContain("placeholder de greeting.hello (missing {{name}}; unexpected {{nmae}})");
+    expect(issues).toEqual([
+      {
+        type: "placeholder",
+        file: join("locales", "de.json"),
+        locale: "de",
+        key: "greeting.hello",
+        missingPlaceholders: ["{{name}}"],
+        unexpectedPlaceholders: ["{{nmae}}"]
+      }
+    ]);
+  });
+
   it("reports keys that only the raw JSON shows to be repeated or mismatched", async () => {
     const project = await createHealthyProject();
     await writeFile(

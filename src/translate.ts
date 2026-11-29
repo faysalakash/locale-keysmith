@@ -1,5 +1,6 @@
 import { pluralFallbackKey } from "@/checks";
 import { getValueByPath, keyChainOf, setValueByKeyChain } from "@/keys";
+import { placeholderAt } from "@/placeholders";
 import type { LocaleFile, LocaleObject, LocaleValue } from "@/types";
 
 const ENDPOINT = "https://translation.googleapis.com/language/translate/v2";
@@ -248,11 +249,6 @@ async function requestTranslations(
   return translations.map((translation) => translation.translatedText);
 }
 
-// Interpolation that must reach the translation unchanged: i18next {{name}}, ICU {count} and
-// {count, plural, ...} (any balanced braces), <0>/</0>/<br/>/<b> tags from <Trans>, i18next
-// nesting $t(key), and printf-style %s / %1$s.
-const placeholderAt = [/^<\/?[A-Za-z0-9][^<>]*>/, /^\$t\([^)]*\)/, /^%(?:\d+\$)?[sdif@]/];
-
 /**
  * Turns `text` into HTML in which every placeholder is replaced by its index inside a
  * `translate="no"` span, which the API leaves untouched in `format: "html"` mode.
@@ -263,7 +259,7 @@ export function maskPlaceholders(text: string): { html: string; placeholders: st
   let index = 0;
 
   while (index < text.length) {
-    const placeholder = text[index] === "{" ? balancedBraces(text, index) : matchAt(text, index);
+    const placeholder = placeholderAt(text, index);
 
     if (placeholder) {
       html += `<span translate="no">${placeholders.length}</span>`;
@@ -308,38 +304,6 @@ export function unmaskPlaceholders(html: string | undefined, placeholders: strin
   }
 
   return restored.size === placeholders.length ? text : undefined;
-}
-
-function balancedBraces(text: string, start: number): string | undefined {
-  let depth = 0;
-
-  for (let index = start; index < text.length; index += 1) {
-    if (text[index] === "{") {
-      depth += 1;
-    } else if (text[index] === "}") {
-      depth -= 1;
-
-      if (depth === 0) {
-        return text.slice(start, index + 1);
-      }
-    }
-  }
-
-  return undefined;
-}
-
-function matchAt(text: string, index: number): string | undefined {
-  const rest = text.slice(index);
-
-  for (const pattern of placeholderAt) {
-    const match = pattern.exec(rest);
-
-    if (match) {
-      return match[0];
-    }
-  }
-
-  return undefined;
 }
 
 function escapeHtml(text: string): string {

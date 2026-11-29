@@ -1,5 +1,6 @@
 import { filterIgnoredKeys, flattenKeys, getValueByPath, isSorted, leafEntries } from "@/keys";
 import { localeFilePath, parseLocalePath } from "@/locale-path";
+import { findPlaceholders, normalizePlaceholder } from "@/placeholders";
 import type { LocaleFile, LocaleLintConfig, LocaleObject, LocaleValue } from "@/types";
 import { isKeyUsed, usageInNamespace } from "@/usage";
 import type { KeyUsage } from "@/usage";
@@ -19,7 +20,15 @@ export interface TypeMismatch {
 }
 
 export type HealthIssueType =
-  "unsorted" | "duplicate" | "missing-file" | "missing" | "extra" | "empty" | "type-mismatch" | "unused";
+  | "unsorted"
+  | "duplicate"
+  | "missing-file"
+  | "missing"
+  | "extra"
+  | "empty"
+  | "type-mismatch"
+  | "placeholder"
+  | "unused";
 
 export interface HealthIssue {
   type: HealthIssueType;
@@ -27,6 +36,14 @@ export interface HealthIssue {
   key?: string;
   /** For type mismatches: what the key holds in the source and in this file. */
   kinds?: { source: string; target: string };
+  /** For placeholder issues: placeholders of the source text this file lacks, and extra ones. */
+  placeholders?: { missing: string[]; unexpected: string[] };
+}
+
+export interface PlaceholderMismatch {
+  key: string;
+  missing: string[];
+  unexpected: string[];
 }
 
 /** Every issue `health` reports for groups of a source file and its translations. */
@@ -85,6 +102,12 @@ export function healthIssues(
 
       for (const key of keep(emptyValueKeys(file))) {
         issues.push({ type: "empty", file, key });
+      }
+
+      for (const { key, ...placeholders } of placeholderMismatches(source.data, file.data)) {
+        if (keep([key]).length > 0) {
+          issues.push({ type: "placeholder", file, key, placeholders });
+        }
       }
     }
 
@@ -271,6 +294,59 @@ export function typeMismatches(source: LocaleObject, target: LocaleObject): Type
   }
 
   return [...found.values()];
+}
+
+/**
+ * Translations whose placeholders differ from the source text's: `{{name}}` dropped or
+ * misspelled, a `<0>` tag lost, a `$t()` added. A plural form is compared with the same form
+ * in the source, or with `_other` when the source language lacks it; `{{count}}` may come and
+ * go between plural forms ("One item" / "{{count}} items").
+ */
+export function placeholderMismatches(source: LocaleObject, target: LocaleObject): PlaceholderMismatch[] {
+  const mismatches: PlaceholderMismatch[] = [];
+
+  for (const [key, text] of leafEntries(target)) {
+    const fallback = pluralFallbackKey(key);
+    const sourceText = getValueByPath(source, key) ?? (fallback && getValueByPath(source, fallback));
+
+    if (typeof text !== "string" || text.trim() === "" || typeof sourceText !== "string") {
+      continue;
+    }
+
+    const plural = fallback !== undefined || pluralKey.test(key);
+    const expected = comparablePlaceholders(sourceText, plural);
+    const actual = comparablePlaceholders(text, plural);
+    const missing = multisetDifference(expected, actual);
+    const unexpected = multisetDifference(actual, expected);
+
+    if (missing.length > 0 || unexpected.length > 0) {
+      mismatches.push({ key, missing, unexpected });
+    }
+  }
+
+  return mismatches;
+}
+
+function comparablePlaceholders(text: string, plural: boolean): string[] {
+  return findPlaceholders(text)
+    .map(normalizePlaceholder)
+    .filter((placeholder) => !(plural && placeholder === "{{count}}"));
+}
+
+function multisetDifference(from: string[], remove: string[]): string[] {
+  const left = [...remove];
+
+  return from.filter((item) => {
+    const index = left.indexOf(item);
+
+    if (index === -1) {
+      return true;
+    }
+
+    left.splice(index, 1);
+
+    return false;
+  });
 }
 
 /**

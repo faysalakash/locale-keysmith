@@ -257,7 +257,9 @@ program
           locale: issue.file.locale,
           key: issue.key,
           sourceType: issue.kinds?.source,
-          targetType: issue.kinds?.target
+          targetType: issue.kinds?.target,
+          missingPlaceholders: issue.placeholders?.missing,
+          unexpectedPlaceholders: issue.placeholders?.unexpected
         }))
       });
 
@@ -493,6 +495,15 @@ function label(file: LocaleFile, groups: LocaleGroup[]): string {
   return groups.length > 1 ? `${file.locale} (${relativePath(file.path)})` : file.locale;
 }
 
+function describePlaceholders({ placeholders }: HealthIssue): string {
+  const parts = [
+    placeholders?.missing.length ? `missing ${placeholders.missing.join(" ")}` : "",
+    placeholders?.unexpected.length ? `unexpected ${placeholders.unexpected.join(" ")}` : ""
+  ];
+
+  return parts.filter(Boolean).join("; ");
+}
+
 function formatIssue(issue: HealthIssue, groups: LocaleGroup[]): string {
   const name = label(issue.file, groups);
 
@@ -505,6 +516,8 @@ function formatIssue(issue: HealthIssue, groups: LocaleGroup[]): string {
       return `${chalk.red("type-mismatch")} ${name} ${issue.key} (${issue.kinds?.source} in the source, ${issue.kinds?.target} here)`;
     case "empty":
       return `${chalk.yellow("empty")} ${name} ${issue.key}`;
+    case "placeholder":
+      return `${chalk.red("placeholder")} ${name} ${issue.key} (${describePlaceholders(issue)})`;
     case "missing-file":
       return `${chalk.red("missing-file")} ${issue.file.locale} ${relativePath(issue.file.path)}`;
     default:

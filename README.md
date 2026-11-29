@@ -11,7 +11,7 @@ source language, and checks which keys your code still uses. It can then sort th
 delete unused keys, and fill in missing translations with Google Translate.
 
 - **Audit:** one `health` command reports missing, extra, unused, duplicate and empty keys,
-  type mismatches and unsorted files.
+  type mismatches, broken placeholders, missing files and unsorted files.
 - **Clean up:** `sort` and `remove-unused` rewrite files while keeping their indentation, line
   endings and YAML comments.
 - **Translate:** fill missing keys via Google Translate, with `{{placeholders}}`, ICU messages
@@ -134,7 +134,12 @@ unused draft.placeholder
 | `extra`         | This locale has a key the source locale does not (often a leftover).                                                         |
 | `empty`         | The value is an empty or whitespace-only string, or `null`.                                                                  |
 | `type-mismatch` | The key holds a different kind of value than in the source (text vs. object, text vs. number), however either file nests it. |
+| `placeholder`   | The translation lost, misspelled or added a placeholder such as `{{name}}`, `{count}`, `<0>` or `$t(key)`.                   |
 | `unused`        | No source file references the key.                                                                                           |
+
+Placeholders are compared regardless of order and spacing. The text inside an ICU message is
+not compared, since it is translated, and `{{count}}` may differ between plural forms ("One
+item" / "{{count}} items").
 
 It exits with a non-zero status when any issue is found, so it can gate CI. When everything
 is fine it prints `All locale files are healthy.` and exits `0`. Keys matching `ignoreKeys`
