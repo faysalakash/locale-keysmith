@@ -4,14 +4,8 @@ import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import chalk from "chalk";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
-import {
-  duplicateKeys,
-  emptyValueKeys,
-  extraKeys,
-  missingKeys,
-  typeMismatches,
-  withPluralForms
-} from "@/checks";
+import { healthIssues, missingKeys, unusedKeys, withPluralForms } from "@/checks";
+import type { HealthIssue } from "@/checks";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
 import { detectConfig } from "@/init";
 import {
@@ -29,7 +23,7 @@ import type { LocaleGroup } from "@/scanner";
 import { planTranslation, translateMissingKeys } from "@/translate";
 import type { TranslationResult } from "@/translate";
 import type { LocaleFile, LocaleLintConfig } from "@/types";
-import { collectCatalogUsage, findKeyUsage, isKeyUsed, usageInNamespace } from "@/usage";
+import { collectCatalogUsage, findKeyUsage } from "@/usage";
 import type { KeyUsage } from "@/usage";
 
 // 1 = the check found issues (missing/unused keys, unhealthy files); 2 = the command itself
@@ -196,7 +190,7 @@ program
     const usage = await loadUsage(groups, config);
     const results = groups.map(({ source }) => ({
       source,
-      unused: findUnusedKeys(source, config.ignoreKeys, usage)
+      unused: unusedKeys(source, config.ignoreKeys, usage)
     }));
     const total = results.reduce((sum, result) => sum + result.unused.length, 0);
 
@@ -238,7 +232,7 @@ program
   .action(async (options: { json?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(config.sourceLocale);
-    const issues = collectHealthIssues(groups, config, await loadUsage(groups, config));
+    const issues = healthIssues(groups, config.ignoreKeys, await loadUsage(groups, config));
 
     if (issues.length > 0) {
       process.exitCode = EXIT_ISSUES;
@@ -286,7 +280,7 @@ program
     let total = 0;
 
     for (const group of groups) {
-      const unused = findUnusedKeys(group.source, config.ignoreKeys, usage);
+      const unused = unusedKeys(group.source, config.ignoreKeys, usage);
       // English item_one/item_other unused means Polish item_few/item_many go too.
       const removed = filterIgnoredKeys(withPluralForms(unused), config.ignoreKeys);
 
@@ -482,73 +476,7 @@ function label(file: LocaleFile, groups: LocaleGroup[]): string {
   return groups.length > 1 ? `${file.locale} (${relativePath(file.path)})` : file.locale;
 }
 
-type IssueType = "unsorted" | "duplicate" | "missing" | "extra" | "empty" | "type-mismatch" | "unused";
-
-interface Issue {
-  type: IssueType;
-  file: LocaleFile;
-  key?: string;
-  /** For type mismatches: what the key holds in the source and in this file. */
-  kinds?: { source: string; target: string };
-}
-
-function collectHealthIssues(groups: SourcedGroup[], config: LocaleLintConfig, usage: KeyUsage): Issue[] {
-  const issues: Issue[] = [];
-  const keep = (keys: string[]): string[] => filterIgnoredKeys(keys, config.ignoreKeys);
-
-  for (const file of groups.flatMap((group) => [group.source, ...group.targets])) {
-    if (!isSorted(file.data)) {
-      issues.push({ type: "unsorted", file });
-    }
-
-    for (const key of keep(duplicateKeys(file))) {
-      issues.push({ type: "duplicate", file, key });
-    }
-  }
-
-  for (const { source, targets } of groups) {
-    const sourceKeys = keep(flattenKeys(source.data));
-
-    for (const key of keep(emptyValueKeys(source))) {
-      issues.push({ type: "empty", file: source, key });
-    }
-
-    for (const file of targets) {
-      const mismatches = typeMismatches(source.data, file.data).filter(
-        (mismatch) => keep([mismatch.key]).length > 0
-      );
-      // A key with the wrong shape would also show up as missing/extra keys below it; report it once.
-      const underMismatch = (key: string): boolean =>
-        mismatches.some((mismatch) => key === mismatch.key || key.startsWith(`${mismatch.key}.`));
-
-      for (const mismatch of mismatches) {
-        issues.push({ type: "type-mismatch", file, key: mismatch.key, kinds: mismatch });
-      }
-
-      for (const key of missingKeys(sourceKeys, file, config.ignoreKeys).filter(
-        (key) => !underMismatch(key)
-      )) {
-        issues.push({ type: "missing", file, key });
-      }
-
-      for (const key of keep(extraKeys(sourceKeys, file)).filter((key) => !underMismatch(key))) {
-        issues.push({ type: "extra", file, key });
-      }
-
-      for (const key of keep(emptyValueKeys(file))) {
-        issues.push({ type: "empty", file, key });
-      }
-    }
-
-    for (const key of findUnusedKeys(source, config.ignoreKeys, usage)) {
-      issues.push({ type: "unused", file: source, key });
-    }
-  }
-
-  return issues;
-}
-
-function formatIssue(issue: Issue, groups: LocaleGroup[]): string {
+function formatIssue(issue: HealthIssue, groups: LocaleGroup[]): string {
   const name = label(issue.file, groups);
 
   switch (issue.type) {
@@ -588,12 +516,6 @@ async function loadUsage(
   }
 
   return usage;
-}
-
-function findUnusedKeys(source: LocaleFile, ignoreKeys: string[], usage: KeyUsage): string[] {
-  const scoped = usageInNamespace(usage, parseLocalePath(source.path)?.namespace);
-
-  return filterIgnoredKeys(flattenKeys(source.data), ignoreKeys).filter((key) => !isKeyUsed(key, scoped));
 }
 
 function createEmptyLocaleFile(source: LocaleFile, locale: string): LocaleFile {

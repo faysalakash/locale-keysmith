@@ -125,15 +125,15 @@ unused draft.placeholder
 7 issues found.
 ```
 
-| Issue           | Meaning                                                                       |
-| --------------- | ----------------------------------------------------------------------------- |
-| `unsorted`      | The file's keys are not in alphabetical order (fix with `sort --write`).      |
-| `duplicate`     | The file defines a key twice, e.g. `"nav.home"` and `"nav": { "home" }`.      |
-| `missing`       | A key from the source locale is absent in this locale.                        |
-| `extra`         | This locale has a key the source locale does not (often a leftover).          |
-| `empty`         | The value is an empty or whitespace-only string, or `null`.                   |
-| `type-mismatch` | The key holds a different kind of value than in the source (text vs. object). |
-| `unused`        | No source file references the key.                                            |
+| Issue           | Meaning                                                                                                                      |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `unsorted`      | The file's keys are not in alphabetical order (fix with `sort --write`).                                                     |
+| `duplicate`     | A key is written twice: `"nav.home"` and `"nav": { "home" }`, or twice in one object.                                        |
+| `missing`       | A key from the source locale is absent in this locale.                                                                       |
+| `extra`         | This locale has a key the source locale does not (often a leftover).                                                         |
+| `empty`         | The value is an empty or whitespace-only string, or `null`.                                                                  |
+| `type-mismatch` | The key holds a different kind of value than in the source (text vs. object, text vs. number), however either file nests it. |
+| `unused`        | No source file references the key.                                                                                           |
 
 It exits with a non-zero status when any issue is found, so it can gate CI. When everything
 is fine it prints `All locale files are healthy.` and exits `0`. Keys matching `ignoreKeys`

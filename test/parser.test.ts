@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { inferLocale, readLocaleFile, writeLocaleFile } from "@/parser";
+import { duplicateJsonMembers, inferLocale, readLocaleFile, writeLocaleFile } from "@/parser";
 
 async function writeTemp(name: string, content: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "lk-parser-"));
@@ -60,6 +60,24 @@ describe("readLocaleFile", () => {
   it("throws with the file path when parsing fails", async () => {
     const path = await writeTemp("broken.json", "{ definitely not json ");
     expect(() => readLocaleFile(path)).toThrow(/Failed to parse .*broken\.json/);
+  });
+});
+
+describe("duplicateJsonMembers", () => {
+  it("finds keys repeated within the same object, at any depth", () => {
+    const json = '{ "a": 1, "b": { "c": "x", "c": "y", "d": [{ "e": 1, "e": 2 }] }, "a": "\\"a\\": 3" }';
+
+    expect(duplicateJsonMembers(json)).toEqual(["b.c", "b.d.0.e", "a"]);
+  });
+
+  it("does not confuse values or keys in different objects with repeats", () => {
+    expect(duplicateJsonMembers('{ "a": "a", "b": { "a": 1 }, "c": ["a", "a"] }')).toEqual([]);
+  });
+
+  it("is recorded when a JSON locale file is read", async () => {
+    const path = await writeTemp("en.json", '{ "title": "One", "title": "Two" }');
+
+    expect(readLocaleFile(path)).toMatchObject({ data: { title: "Two" }, duplicateMembers: ["title"] });
   });
 });
 

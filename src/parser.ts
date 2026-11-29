@@ -43,8 +43,69 @@ export function readLocaleFile(path: string): LocaleFile {
     locale: inferLocale(path),
     format,
     data: parsed as LocaleObject,
-    original: raw
+    original: raw,
+    // YAML rejects repeated keys while parsing; JSON.parse silently keeps the last one.
+    ...(format === "json" && { duplicateMembers: duplicateJsonMembers(raw) })
   };
+}
+
+/** Key paths repeated within the same object of a valid JSON text, e.g. `a.b` in `{"a":{"b":1,"b":2}}`. */
+export function duplicateJsonMembers(json: string): string[] {
+  const duplicates: string[] = [];
+  const open: Array<{ path: string; keys?: Set<string>; key?: string; index: number }> = [];
+  let expectKey = false;
+
+  const childPath = (): string => {
+    const parent = open.at(-1);
+
+    if (!parent) {
+      return "";
+    }
+
+    const segment = parent.keys ? (parent.key as string) : String(parent.index);
+
+    return parent.path ? `${parent.path}.${segment}` : segment;
+  };
+
+  for (let index = 0; index < json.length; index += 1) {
+    const char = json[index];
+    const current = open.at(-1);
+
+    if (char === '"') {
+      let end = index + 1;
+
+      while (json[end] !== '"') {
+        end += json[end] === "\\" ? 2 : 1;
+      }
+
+      if (current?.keys && expectKey) {
+        const key = JSON.parse(json.slice(index, end + 1)) as string;
+
+        if (current.keys.has(key)) {
+          duplicates.push(current.path ? `${current.path}.${key}` : key);
+        }
+
+        current.keys.add(key);
+        current.key = key;
+        expectKey = false;
+      }
+
+      index = end;
+    } else if (char === "{" || char === "[") {
+      open.push({ path: childPath(), keys: char === "{" ? new Set() : undefined, index: 0 });
+      expectKey = char === "{";
+    } else if (char === "}" || char === "]") {
+      open.pop();
+    } else if (char === "," && current) {
+      if (current.keys) {
+        expectKey = true;
+      } else {
+        current.index += 1;
+      }
+    }
+  }
+
+  return duplicates;
 }
 
 export interface WriteOptions {
@@ -69,6 +130,7 @@ export function writeLocaleFile(file: LocaleFile, options: WriteOptions = {}): v
   }
 
   file.original = content;
+  file.duplicateMembers = undefined;
 }
 
 export function inferLocale(path: string): string {

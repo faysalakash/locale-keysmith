@@ -390,6 +390,34 @@ describe("cli", () => {
     );
   });
 
+  it("reports keys that only the raw JSON shows to be repeated or mismatched", async () => {
+    const project = await createHealthyProject();
+    await writeFile(
+      join(project, "locales", "en.json"),
+      '{\n  "greeting": {\n    "hello": "Hello",\n    "hello": "Hi"\n  },\n  "step.count": "Three"\n}\n'
+    );
+    await writeFile(
+      join(project, "locales", "de.json"),
+      '{\n  "greeting": {\n    "hello": "Hallo"\n  },\n  "step": {\n    "count": 3\n  }\n}\n'
+    );
+    await writeFile(join(project, "src", "app.ts"), 't("greeting.hello"); t("step.count");');
+
+    const { stdout } = await runCli(project, "health", "--json");
+    const report = JSON.parse(stdout) as { healthy: boolean; issues: unknown[] };
+
+    expect(report.healthy).toBe(false);
+    expect(report.issues).toEqual([
+      expect.objectContaining({ type: "duplicate", locale: "en", key: "greeting.hello" }),
+      expect.objectContaining({
+        type: "type-mismatch",
+        locale: "de",
+        key: "step.count",
+        sourceType: "string",
+        targetType: "number"
+      })
+    ]);
+  });
+
   it("keeps keys read through a useTranslation keyPrefix", async () => {
     const project = await createHealthyProject();
     await writeFile(
