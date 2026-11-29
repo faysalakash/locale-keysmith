@@ -47,6 +47,11 @@ describe("isSorted", () => {
     expect(isSorted({ a: { b: "1", c: "2" }, d: "3" })).toBe(true);
   });
 
+  it("accepts integer-like keys first, since no object can order them otherwise", () => {
+    expect(isSorted({ "2": "b", "10": "a", a: "x" })).toBe(true);
+    expect(isSorted({ "10": "a", b: "y", a: "x" })).toBe(false);
+  });
+
   it("is false when any level is out of order", () => {
     expect(isSorted({ b: "1", a: "2" })).toBe(false);
     expect(isSorted({ a: { c: "1", b: "2" } })).toBe(false);
