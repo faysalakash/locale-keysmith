@@ -748,6 +748,35 @@ describe("cli remove-unused --write", () => {
     expect(await readJson(join(project, "locales", "pl.json"))).toEqual({ item_many: "b", kept: "Zostaje" });
   });
 
+  it("keeps a plural form that is read directly, and its family's forms in other languages", async () => {
+    const polish = '{ "item_few": "b", "item_many": "c", "item_one": "a", "item_other": "d" }';
+    const project = await createProject({
+      "locales/en.json": '{ "item_one": "1 item", "item_other": "items" }',
+      "locales/pl.json": polish,
+      "src/app.ts": 't("item_one");'
+    });
+
+    const output = await cli(project, ["remove-unused", "--write"]);
+
+    expect(output).toContain("removed 1 unused keys");
+    expect(await readJson(join(project, "locales", "en.json"))).toEqual({ item_one: "1 item" });
+    expect(await readJson(join(project, "locales", "pl.json"))).toEqual({
+      item_few: "b",
+      item_many: "c",
+      item_one: "a"
+    });
+  });
+
+  it("keeps a key that contains an apostrophe", async () => {
+    const project = await createProject({
+      "locales/en.json": '{ "don\'t": "Don\'t", "ok": "OK" }',
+      "src/app.ts": 't("don\'t"); t("ok");'
+    });
+
+    expect(await cli(project, ["remove-unused", "--write"])).toContain("No unused keys found.");
+    expect(await readJson(join(project, "locales", "en.json"))).toEqual({ "don't": "Don't", ok: "OK" });
+  });
+
   it("refuses to remove anything when no source file matches", async () => {
     const project = await createProject(
       { "locales/en.json": '{ "a": "A", "b": "B" }', "src/app.ts": 't("a"); t("b");' },

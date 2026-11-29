@@ -46,7 +46,7 @@ const MAX_ARGUMENT_LENGTH = 1000;
 
 // Literals may not contain quotes or newlines, so a stray apostrophe (`Don't`) cannot
 // open a fake string that swallows the code after it.
-const i18nKeyPattern = /\bi18nKey\s*=\s*\{?\s*(["'`])([^"'`\n]+)\1/g; // <Trans i18nKey="key" />
+const i18nKeyPattern = /\bi18nKey\s*=\s*\{?\s*(["'`])((?:(?!\1)[^\n])+)\1/g; // <Trans i18nKey="key" />
 
 // i18next selectors: t($ => $.menu.title), t(($) => $["menu"].title).
 const selectorPattern = new RegExp(
@@ -266,16 +266,22 @@ function callKeys(content: string): Found[] {
       const char = content[index];
 
       if (char === '"' || char === "'" || char === "`") {
-        const end = content.indexOf(char, index + 1);
-        const literal = end === -1 ? "" : content.slice(index + 1, end);
+        let end = index + 1;
+
+        while (end < content.length && content[end] !== char && content[end] !== "\n") {
+          end += content[end] === "\\" ? 2 : 1;
+        }
 
         // An unterminated or multi-line "string" is a stray apostrophe, not a key.
-        if (end === -1 || literal.includes("\n")) {
+        if (content[end] !== char) {
           break;
         }
 
-        if (literal !== "" && !/["'`]|\$\{/.test(literal)) {
-          keys.push({ value: literal, index });
+        // The other quote characters may appear inside: t("don't"), t('say "hi"').
+        const raw = content.slice(index + 1, end);
+
+        if (raw !== "" && !(char === "`" && raw.includes("${"))) {
+          keys.push({ value: raw.replace(/\\(.)/g, "$1"), index });
         }
 
         index = end;

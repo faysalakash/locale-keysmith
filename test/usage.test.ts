@@ -121,6 +121,12 @@ describe("collectKeyUsage", () => {
     expect([...keys].sort()).toEqual(["cancel", "fallback", "fresh", "save", "specific"]);
   });
 
+  it("keeps keys that contain the other quote character or escaped quotes", () => {
+    const { keys } = collectKeyUsage(`t("don't"); t('say "hi"'); t('it\\'s'); <Trans i18nKey="won't" />`);
+
+    expect([...keys].sort()).toEqual(["don't", "it's", 'say "hi"', "won't"]);
+  });
+
   it("detects selector functions", () => {
     const { keys } = collectKeyUsage(
       "t($ => $.done); t(($) => $.menu.title); i18n.t(r => r['a-b'].c, { count }); t(s => $.other);"
