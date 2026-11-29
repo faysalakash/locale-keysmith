@@ -149,6 +149,60 @@ describe("writeLocaleFile", () => {
     );
   });
 
+  it("keeps comments on list items", async () => {
+    const yaml = [
+      "steps:",
+      "  # before the list",
+      "  - One # first",
+      "  # before two",
+      "  - Two",
+      "  - name: Three # named",
+      "a: A",
+      ""
+    ].join("\n");
+    const path = await writeTemp("en.yaml", yaml);
+    const file = readLocaleFile(path);
+    file.data = { a: "A", steps: file.data.steps };
+    writeLocaleFile(file);
+
+    expect(await readFile(path, "utf8")).toBe(
+      [
+        "a: A",
+        "steps:",
+        "  # before the list",
+        "  - One # first",
+        "  # before two",
+        "  - Two",
+        "  - name: Three # named",
+        ""
+      ].join("\n")
+    );
+  });
+
+  it("keeps the indentation and line endings of a YAML file and never folds lines", async () => {
+    const long = "word ".repeat(30).trim();
+    const path = await writeTemp(
+      "en.yaml",
+      ["z: Z", "nested:", "    long: " + long, "    list:", "        - a", ""].join("\r\n")
+    );
+    const file = readLocaleFile(path);
+    file.data = { nested: { list: ["a"], long }, z: "Z" };
+    writeLocaleFile(file);
+
+    expect(await readFile(path, "utf8")).toBe(
+      ["nested:", "    list:", "        - a", "    long: " + long, "z: Z", ""].join("\r\n")
+    );
+  });
+
+  it("keeps lists level with their key", async () => {
+    const path = await writeTemp("en.yaml", "z: Z\nlist:\n- a\n- b\n");
+    const file = readLocaleFile(path);
+    file.data = { list: ["a", "b"], z: "Z" };
+    writeLocaleFile(file);
+
+    expect(await readFile(path, "utf8")).toBe("list:\n- a\n- b\nz: Z\n");
+  });
+
   it("creates the directories of a new file", async () => {
     const root = await mkdtemp(join(tmpdir(), "lk-parser-"));
     const path = join(root, "locales", "fr", "common.json");
