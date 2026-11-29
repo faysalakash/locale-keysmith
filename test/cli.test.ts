@@ -20,26 +20,15 @@ async function createProjectCopy(fixture = "basic-project"): Promise<string> {
   return project;
 }
 
-async function runCli(cwd: string, ...args: string[]): Promise<string> {
-  try {
-    // tsx resolves tsconfig `paths` relative to cwd, so point it at the repo tsconfig.
-    const result = await execFileAsync(tsxPath, [cliPath, ...args], {
-      cwd,
-      env: { ...process.env, TSX_TSCONFIG_PATH: tsconfigPath }
-    });
-
-    return result.stdout;
-  } catch (error) {
-    // Commands like `health` exit non-zero when they find issues; keep their stdout.
-    return (error as { stdout?: string }).stdout ?? "";
-  }
+interface CliResult {
+  stdout: string;
+  stderr: string;
+  code: number;
 }
 
-async function runCliWithStatus(
-  cwd: string,
-  ...args: string[]
-): Promise<{ stdout: string; stderr: string; code: number }> {
+async function runCli(cwd: string, ...args: string[]): Promise<CliResult> {
   try {
+    // tsx resolves tsconfig `paths` relative to cwd, so point it at the repo tsconfig.
     const result = await execFileAsync(tsxPath, [cliPath, ...args], {
       cwd,
       env: { ...process.env, TSX_TSCONFIG_PATH: tsconfigPath }
@@ -51,6 +40,15 @@ async function runCliWithStatus(
 
     return { stdout: failed.stdout ?? "", stderr: failed.stderr ?? "", code: failed.code ?? -1 };
   }
+}
+
+/** Runs the CLI, checks its exit status (showing stderr when it differs) and returns stdout. */
+async function cli(cwd: string, args: string[], status = 0): Promise<string> {
+  const result = await runCli(cwd, ...args);
+
+  expect(result.code, result.stderr).toBe(status);
+
+  return result.stdout;
 }
 
 async function createHealthyProject(): Promise<string> {
@@ -79,14 +77,14 @@ describe("cli", () => {
     const { version } = JSON.parse(await readFile(join(repoRoot, "package.json"), "utf8")) as {
       version: string;
     };
-    const output = await runCli(repoRoot, "--version");
+    const output = await cli(repoRoot, ["--version"]);
 
     expect(output.trim()).toBe(version);
   });
 
   it("scans locale files", async () => {
     const project = await createProjectCopy();
-    const output = await runCli(project, "scan");
+    const output = await cli(project, ["scan"]);
 
     expect(output).toContain("en");
     expect(output).toContain("de");
@@ -96,7 +94,7 @@ describe("cli", () => {
 
   it("reports missing keys against the source locale", async () => {
     const project = await createProjectCopy();
-    const output = await runCli(project, "missing");
+    const output = await cli(project, ["missing"], 1);
 
     expect(output).toContain("de");
     expect(output).toContain("status.offline");
@@ -124,7 +122,7 @@ describe("cli", () => {
 
   it("recognises keys used in every form and only reports the truly unused", async () => {
     const project = await createProjectCopy();
-    const output = await runCli(project, "unused");
+    const output = await cli(project, ["unused"], 1);
     const reported = output.split("\n").filter(Boolean);
 
     // None of the referenced keys — direct, indirect, ternary, array, etc. — are flagged.
@@ -147,7 +145,7 @@ describe("cli", () => {
 
   it("sorts locale files when write is enabled", async () => {
     const project = await createProjectCopy();
-    await runCli(project, "sort", "--write");
+    await cli(project, ["sort", "--write"]);
     const en = await readFile(join(project, "locales", "en.json"), "utf8");
 
     // Top-level keys sorted alphabetically: "action" before "app".
@@ -158,8 +156,8 @@ describe("cli", () => {
 
   it("only reports files that sorting would change", async () => {
     const project = await createProjectCopy();
-    await runCli(project, "sort", "--write");
-    const output = await runCli(project, "sort");
+    await cli(project, ["sort", "--write"]);
+    const output = await cli(project, ["sort"]);
 
     expect(output).toContain("All locale files are already sorted.");
     expect(output).not.toContain("would sort");
@@ -167,7 +165,7 @@ describe("cli", () => {
 
   it("previews unused key removal by default", async () => {
     const project = await createProjectCopy();
-    const output = await runCli(project, "remove-unused", "--dry-run");
+    const output = await cli(project, ["remove-unused", "--dry-run"]);
     const en = await readFile(join(project, "locales", "en.json"), "utf8");
 
     expect(output).toContain("would remove 3 unused keys");
@@ -177,7 +175,7 @@ describe("cli", () => {
 
   it("removes unused keys when write is enabled", async () => {
     const project = await createProjectCopy();
-    const output = await runCli(project, "remove-unused", "--write");
+    const output = await cli(project, ["remove-unused", "--write"]);
     const en = await readFile(join(project, "locales", "en.json"), "utf8");
     const de = await readFile(join(project, "locales", "de.json"), "utf8");
 
@@ -191,7 +189,7 @@ describe("cli", () => {
 
   it("keeps plural, context, namespaced, dynamic and apostrophe-adjacent keys on remove-unused", async () => {
     const project = await createProjectCopy("usage-edge-cases");
-    const output = await runCli(project, "remove-unused", "--write");
+    const output = await cli(project, ["remove-unused", "--write"]);
     const en = JSON.parse(await readFile(join(project, "locales", "en.json"), "utf8")) as Record<
       string,
       unknown
@@ -210,7 +208,7 @@ describe("cli", () => {
 
   it("previews translations for an existing target locale without an API key", async () => {
     const project = await createProjectCopy();
-    const output = await runCli(project, "translate", "--to", "de");
+    const output = await cli(project, ["translate", "--to", "de"]);
 
     expect(output).toContain("de: would translate 4 keys");
   });
@@ -227,7 +225,7 @@ describe("cli", () => {
       })
     );
 
-    const output = await runCli(project, "translate", "--to", "fr");
+    const output = await cli(project, ["translate", "--to", "fr"]);
 
     // de.json has 15 keys, 3 of them under app.*
     expect(output).toContain("fr: would translate 12 keys");
@@ -235,14 +233,14 @@ describe("cli", () => {
 
   it("previews translations for a brand-new target locale", async () => {
     const project = await createProjectCopy();
-    const output = await runCli(project, "translate", "--to", "fr");
+    const output = await cli(project, ["translate", "--to", "fr"]);
 
     expect(output).toContain("fr: would translate 19 keys");
   });
 
   it("reports missing keys, unused keys, and unsorted files via health", async () => {
     const project = await createProjectCopy();
-    const output = await runCli(project, "health");
+    const output = await cli(project, ["health"], 1);
 
     expect(output).toContain("unsorted");
     expect(output).toContain("missing de status.offline");
@@ -268,7 +266,7 @@ describe("cli", () => {
     );
     await writeFile(join(project, "src", "App.tsx"), 't("greeting.hello");\n');
 
-    const output = await runCli(project, "health");
+    const output = await cli(project, ["health"]);
 
     expect(output).toContain("All locale files are healthy.");
   });
@@ -283,9 +281,9 @@ describe("cli", () => {
       JSON.stringify({ sourceLocale: "en", roots: ["."] })
     );
 
-    const scan = await runCli(project, "scan");
-    await runCli(project, "sort", "--write");
-    await runCli(project, "remove-unused", "--write");
+    const scan = await cli(project, ["scan"]);
+    await cli(project, ["sort", "--write"]);
+    await cli(project, ["remove-unused", "--write"]);
 
     const [found, skipped] = scan.split("Skipped");
     expect(found).not.toContain("config.json");
@@ -309,7 +307,7 @@ describe("cli", () => {
       await writeFile(join(project, path), contents);
     }
 
-    const output = await runCli(project, "health");
+    const output = await cli(project, ["health"], 1);
 
     // The app's de.json is complete; only the plugin's de.json misses its key.
     expect(output).toContain(`missing de (${join("plugin", "locales", "de.json")}) plugin.name`);
@@ -324,7 +322,7 @@ describe("cli", () => {
     await writeFile(join(project, "public", "locales", "en", "common.json"), '{ "a": { "b": "x" } }');
     await writeFile(join(project, "public", "locales", "en", "home.json"), '{ "c": { "d": "y" } }');
 
-    const output = await runCli(project, "translate", "--to", "fr");
+    const output = await cli(project, ["translate", "--to", "fr"]);
 
     expect(output).toContain(
       `fr (${join("public", "locales", "fr", "common.json")}): would translate 1 keys`
@@ -339,8 +337,8 @@ describe("cli", () => {
       '{\n  "greeting": {\n    "hello": "Hallo"\n  },\n  "greeting.hello": "Servus"\n}\n'
     );
 
-    const text = await runCli(project, "health");
-    const { stdout, code } = await runCliWithStatus(project, "health", "--json");
+    const text = await cli(project, ["health"], 1);
+    const { stdout, code } = await runCli(project, "health", "--json");
 
     expect(text).toContain("duplicate de greeting.hello");
     expect(code).toBe(1);
@@ -361,7 +359,7 @@ describe("cli", () => {
       'const { t } = useTranslation("translation", { keyPrefix: "settings" });\nt("title");\n'
     );
 
-    await runCli(project, "remove-unused", "--write");
+    await cli(project, ["remove-unused", "--write"]);
     const source = JSON.parse(await readFile(join(project, "locales", "en.json"), "utf8")) as unknown;
 
     expect(source).toEqual({ greeting: { hello: "Hello" }, settings: { title: "Settings" } });
@@ -375,8 +373,8 @@ describe("cli", () => {
     );
     await writeFile(join(project, "locales", "de.json"), "{}\n");
 
-    const missing = await runCli(project, "missing");
-    await runCli(project, "remove-unused", "--write");
+    const missing = await cli(project, ["missing"], 1);
+    await cli(project, ["remove-unused", "--write"]);
     const source = JSON.parse(await readFile(join(project, "locales", "en.json"), "utf8")) as unknown;
 
     expect(missing.match(/greeting\.hello/g)).toHaveLength(1);
@@ -423,7 +421,7 @@ describe("cli", () => {
       't("cart.item", { count }); t("menu.open"); t("title"); t("legacy");'
     );
 
-    const output = await runCli(project, "health");
+    const output = await cli(project, ["health"], 1);
 
     expect(output).toContain("empty en title");
     expect(output).toContain("extra pl legacy");
@@ -438,7 +436,7 @@ describe("cli", () => {
 describe("cli output for CI", () => {
   it("prints scan results as JSON with relative paths", async () => {
     const project = await createProjectCopy();
-    const { stdout, code } = await runCliWithStatus(project, "scan", "--json");
+    const { stdout, code } = await runCli(project, "scan", "--json");
 
     expect(code).toBe(0);
     expect(JSON.parse(stdout)).toEqual({
@@ -454,8 +452,8 @@ describe("cli output for CI", () => {
     const project = await createProjectCopy();
     await writeFile(join(project, "locales", "english.json"), '{ "a": "1" }');
 
-    const text = await runCli(project, "scan");
-    const { stdout } = await runCliWithStatus(project, "scan", "--json");
+    const text = await cli(project, ["scan"]);
+    const { stdout } = await runCli(project, "scan", "--json");
 
     expect(text).toContain("Skipped 1 file whose name or folder is not a locale code:");
     expect(text).toContain(`  ${join("locales", "english.json")}`);
@@ -468,7 +466,7 @@ describe("cli output for CI", () => {
     await rm(join(project, "locales", "de.json"));
     await writeFile(join(project, "locales", "messages.json"), '{ "a": "1" }');
 
-    const output = await runCli(project, "scan");
+    const output = await cli(project, ["scan"]);
 
     expect(output).toContain("No locale files found.");
     expect(output).toContain(join("locales", "messages.json"));
@@ -476,7 +474,7 @@ describe("cli output for CI", () => {
 
   it("prints missing keys as JSON and exits 1", async () => {
     const project = await createProjectCopy();
-    const { stdout, code } = await runCliWithStatus(project, "missing", "--json");
+    const { stdout, code } = await runCli(project, "missing", "--json");
     const { missing } = JSON.parse(stdout) as {
       missing: Array<{ file: string; locale: string; key: string }>;
     };
@@ -488,7 +486,7 @@ describe("cli output for CI", () => {
 
   it("prints unused keys as JSON and exits 1", async () => {
     const project = await createProjectCopy();
-    const { stdout, code } = await runCliWithStatus(project, "unused", "--json");
+    const { stdout, code } = await runCli(project, "unused", "--json");
     const { unused } = JSON.parse(stdout) as { unused: Array<{ file: string; key: string }> };
 
     expect(code).toBe(1);
@@ -502,7 +500,7 @@ describe("cli output for CI", () => {
 
   it("prints health issues as JSON and exits 1", async () => {
     const project = await createProjectCopy();
-    const { stdout, code } = await runCliWithStatus(project, "health", "--json");
+    const { stdout, code } = await runCli(project, "health", "--json");
     const report = JSON.parse(stdout) as {
       healthy: boolean;
       issueCount: number;
@@ -525,11 +523,11 @@ describe("cli output for CI", () => {
     const project = await createHealthyProject();
 
     for (const command of ["missing", "unused", "health"]) {
-      const { code } = await runCliWithStatus(project, command);
+      const { code } = await runCli(project, command);
       expect(code, command).toBe(0);
     }
 
-    const { stdout } = await runCliWithStatus(project, "health", "--json");
+    const { stdout } = await runCli(project, "health", "--json");
     expect(JSON.parse(stdout)).toEqual({ healthy: true, issueCount: 0, issues: [] });
   });
 
@@ -537,7 +535,7 @@ describe("cli output for CI", () => {
     const project = await createHealthyProject();
     await writeFile(join(project, "locale-keysmith.config.json"), JSON.stringify({ roots: "src" }));
 
-    const { stderr, code } = await runCliWithStatus(project, "health", "--json");
+    const { stderr, code } = await runCli(project, "health", "--json");
 
     expect(code).toBe(2);
     expect(stderr).toContain('"roots" must be an array of strings');
@@ -549,11 +547,11 @@ describe("cli init", () => {
     const project = await createProjectCopy();
     await rm(join(project, "locale-keysmith.config.json"));
 
-    const init = await runCliWithStatus(project, "init");
+    const init = await runCli(project, "init");
     const config = JSON.parse(
       await readFile(join(project, "locale-keysmith.config.json"), "utf8")
     ) as unknown;
-    const scan = await runCliWithStatus(project, "scan", "--json");
+    const scan = await runCli(project, "scan", "--json");
 
     expect(init.code).toBe(0);
     expect(init.stdout).toContain("Found 2 locale files (de, en).");
@@ -566,12 +564,12 @@ describe("cli init", () => {
     const configPath = join(project, "locale-keysmith.config.json");
     const before = await readFile(configPath, "utf8");
 
-    const refused = await runCliWithStatus(project, "init");
+    const refused = await runCli(project, "init");
     expect(refused.code).toBe(2);
     expect(refused.stderr).toContain("already exists. Use --force");
     expect(await readFile(configPath, "utf8")).toBe(before);
 
-    const forced = await runCliWithStatus(project, "init", "--force");
+    const forced = await runCli(project, "init", "--force");
     expect(forced.code).toBe(0);
     expect(await readFile(configPath, "utf8")).not.toBe(before);
   });
