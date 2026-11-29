@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -65,7 +65,7 @@ describe("readLocaleFile", () => {
 
 describe("writeLocaleFile", () => {
   it("round-trips JSON through read and write", async () => {
-    const path = await writeTemp("en.json", "{}");
+    const path = join(await mkdtemp(join(tmpdir(), "lk-parser-")), "en.json");
     writeLocaleFile({ path, locale: "en", format: "json", data: { b: "2", a: "1" } });
 
     const reread = readLocaleFile(path);
@@ -73,7 +73,7 @@ describe("writeLocaleFile", () => {
   });
 
   it("round-trips YAML through read and write", async () => {
-    const path = await writeTemp("de.yaml", "");
+    const path = join(await mkdtemp(join(tmpdir(), "lk-parser-")), "de.yaml");
     writeLocaleFile({ path, locale: "de", format: "yaml", data: { auth: { login: "Anmelden" } } });
 
     const reread = readLocaleFile(path);
@@ -129,5 +129,78 @@ describe("writeLocaleFile", () => {
         ""
       ].join("\n")
     );
+  });
+
+  it("creates the directories of a new file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lk-parser-"));
+    const path = join(root, "locales", "fr", "common.json");
+    writeLocaleFile({ path, locale: "fr", format: "json", data: { a: "1" } });
+
+    expect(JSON.parse(await readFile(path, "utf8"))).toEqual({ a: "1" });
+  });
+
+  it("does not overwrite an existing file it did not read", async () => {
+    const path = await writeTemp("de.json", '{ "human": "Mensch" }');
+
+    expect(() => writeLocaleFile({ path, locale: "de", format: "json", data: {} })).toThrow(
+      "appeared while the command was running"
+    );
+    expect(await readFile(path, "utf8")).toBe('{ "human": "Mensch" }');
+  });
+
+  it("leaves a file alone when it changed after it was read", async () => {
+    const path = await writeTemp("de.json", '{ "a": "1" }\n');
+    const file = readLocaleFile(path);
+    await writeFile(path, '{ "a": "edited", "b": "new" }\n');
+    file.data = { a: "1", c: "3" };
+
+    expect(() => writeLocaleFile(file)).toThrow("changed on disk");
+    expect(await readFile(path, "utf8")).toBe('{ "a": "edited", "b": "new" }\n');
+    expect(await readdir(join(path, ".."))).toEqual(["de.json"]);
+  });
+
+  it("keeps the file's permissions and leaves no temporary file behind", async () => {
+    const path = await writeTemp("de.json", '{ "a": "1" }\n');
+    await chmod(path, 0o640);
+    const file = readLocaleFile(path);
+    file.data = { a: "2" };
+    writeLocaleFile(file);
+
+    expect((await stat(path)).mode & 0o777).toBe(0o640);
+    expect(await readdir(join(path, ".."))).toEqual(["de.json"]);
+    expect(file.original).toBe(await readFile(path, "utf8"));
+  });
+
+  it("writes through a link inside the root and keeps the link", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lk-parser-"));
+    await mkdir(join(root, "shared"));
+    await writeFile(join(root, "shared", "de.json"), '{ "a": "1" }\n');
+    await symlink(join(root, "shared", "de.json"), join(root, "de.json"));
+    const file = readLocaleFile(join(root, "de.json"));
+    file.data = { a: "2" };
+    writeLocaleFile(file, { root });
+
+    expect((await stat(join(root, "de.json"))).isFile()).toBe(true);
+    expect(await readFile(join(root, "shared", "de.json"), "utf8")).toBe('{\n  "a": "2"\n}\n');
+  });
+
+  it("refuses to write outside the root through a link", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "lk-outside-"));
+    const root = await mkdtemp(join(tmpdir(), "lk-parser-"));
+    await writeFile(join(outside, "de.json"), '{ "a": "1" }\n');
+    await symlink(join(outside, "de.json"), join(root, "de.json"));
+    await symlink(outside, join(root, "linked"));
+    const file = readLocaleFile(join(root, "de.json"));
+    file.data = {};
+
+    expect(() => writeLocaleFile(file, { root })).toThrow("outside");
+    expect(() =>
+      writeLocaleFile(
+        { path: join(root, "linked", "fr", "x.json"), locale: "fr", format: "json", data: {} },
+        { root }
+      )
+    ).toThrow("outside");
+    expect(await readFile(join(outside, "de.json"), "utf8")).toBe('{ "a": "1" }\n');
+    expect(await readdir(outside)).toEqual(["de.json"]);
   });
 });

@@ -1,5 +1,16 @@
-import { extname } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import YAML from "yaml";
 import { parseLocalePath } from "@/locale-path";
 import type { LocaleFile, LocaleObject } from "@/types";
@@ -35,11 +46,27 @@ export function readLocaleFile(path: string): LocaleFile {
   };
 }
 
-export function writeLocaleFile(file: LocaleFile): void {
+export interface WriteOptions {
+  /** Refuse to write anywhere outside this directory, including through a symbolic link. */
+  root?: string;
+}
+
+/**
+ * Writes `file.data` back to `file.path`. A file that was read (`original` is set) is
+ * replaced atomically, keeping its permissions, and only if it still holds `original`, so
+ * an edit made in the meantime is never overwritten. A file without `original` is new and is
+ * only created if nothing exists at its path yet.
+ */
+export function writeLocaleFile(file: LocaleFile, options: WriteOptions = {}): void {
   const content =
     file.format === "json" ? toJson(file.data, file.original) : toYaml(file.data, file.original);
 
-  writeFileSync(file.path, content);
+  if (file.original === undefined) {
+    createFile(file.path, content, options.root);
+  } else {
+    replaceFile(file.path, content, file.original, options.root);
+  }
+
   file.original = content;
 }
 
@@ -47,6 +74,74 @@ export function inferLocale(path: string): string {
   const filename = path.split(/[\\/]/).at(-1) ?? "";
 
   return parseLocalePath(path)?.locale ?? filename.replace(/\.(json|ya?ml)$/i, "");
+}
+
+function createFile(path: string, content: string, root: string | undefined): void {
+  if (root !== undefined) {
+    assertInside(root, resolveExisting(dirname(path)), path);
+  }
+
+  mkdirSync(dirname(path), { recursive: true });
+
+  try {
+    writeFileSync(path, content, { flag: "wx" });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error(`${path} appeared while the command was running; it was left as it is.`, {
+        cause: error
+      });
+    }
+
+    throw error;
+  }
+}
+
+function replaceFile(path: string, content: string, original: string, root: string | undefined): void {
+  // Write to the file a link points to, so the link itself stays in place.
+  const target = realpathSync(path);
+
+  if (root !== undefined) {
+    assertInside(root, target, path);
+  }
+
+  const mode = statSync(target).mode & 0o7777;
+  const temporary = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+
+  writeFileSync(temporary, content, { flag: "wx", mode });
+
+  try {
+    chmodSync(temporary, mode);
+
+    if (readFileSync(target, "utf8") !== original) {
+      throw new Error(`${path} changed on disk while the command was running; it was left as it is.`);
+    }
+
+    renameSync(temporary, target);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+/** The real path of `path`, resolving links in the part of it that already exists. */
+function resolveExisting(path: string): string {
+  let existing = resolve(path);
+  const missing: string[] = [];
+
+  while (!existsSync(existing)) {
+    missing.unshift(basename(existing));
+    existing = dirname(existing);
+  }
+
+  return join(realpathSync(existing), ...missing);
+}
+
+function assertInside(root: string, resolved: string, path: string): void {
+  const base = realpathSync(root);
+  const fromBase = relative(base, resolved);
+
+  if (fromBase === ".." || fromBase.startsWith(`..${sep}`) || isAbsolute(fromBase)) {
+    throw new Error(`Refusing to write ${path}: it resolves to ${resolved}, outside ${base}.`);
+  }
 }
 
 function toJson(data: LocaleObject, original: string | undefined): string {

@@ -129,7 +129,7 @@ program
       file.data = sortObjectKeys(file.data);
 
       if (options.write) {
-        writeLocaleFile(file);
+        saveFile(file);
       }
 
       console.log(`${options.write ? "sorted" : "would sort"} ${file.path}`);
@@ -305,7 +305,7 @@ program
         file.data = sortObjectKeys(file.data);
 
         if (options.write) {
-          writeLocaleFile(file);
+          saveFile(file);
         }
       }
     }
@@ -366,7 +366,7 @@ program
 
           if (translated > 0) {
             target.data = sortObjectKeys(target.data);
-            writeLocaleFile(target);
+            saveFile(target);
           }
 
           return translated;
@@ -417,6 +417,11 @@ async function loadGroups(sourceLocale: string): Promise<SourcedGroup[]> {
   }
 
   return sourced;
+}
+
+/** Writes a locale file; writes never leave the project directory. */
+function saveFile(file: LocaleFile): void {
+  writeLocaleFile(file, { root: process.cwd() });
 }
 
 function printJson(value: unknown): void {

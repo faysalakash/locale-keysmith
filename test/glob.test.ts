@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -22,6 +22,19 @@ describe("globFiles", () => {
 
     expect(matches).toHaveLength(1);
     expect(matches[0]).toBe(join(root, "keep", "a.json"));
+  });
+
+  it("can stay out of linked directories", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lk-glob-"));
+    const outside = await mkdtemp(join(tmpdir(), "lk-glob-outside-"));
+    await write(root, "keep/a.json");
+    await write(outside, "b.json");
+    await symlink(outside, join(root, "linked"));
+
+    expect(await globFiles(["**/*.json"], root)).toHaveLength(2);
+    expect(await globFiles(["**/*.json"], root, { followSymbolicLinks: false })).toEqual([
+      join(root, "keep", "a.json")
+    ]);
   });
 
   it("exposes the ignored directory list", () => {

@@ -30,7 +30,9 @@ export interface Detection {
 
 /** Builds a starter config from the locale files and source folders found in `cwd`. */
 export async function detectConfig(cwd = process.cwd()): Promise<Detection> {
-  const paths = await globFiles([`**/*.{${LOCALE_EXTENSIONS.join(",")}}`], cwd, IGNORED_FOR_DETECTION);
+  const paths = await globFiles([`**/*.{${LOCALE_EXTENSIONS.join(",")}}`], cwd, {
+    ignore: IGNORED_FOR_DETECTION
+  });
   const localePaths = paths.filter((path) => parseLocalePath(path) !== undefined).sort();
   const localeFiles = localePaths.map((path) => relative(cwd, path));
   const locales = [...new Set(localePaths.map((path) => parseLocalePath(path)?.locale as string))].sort();
