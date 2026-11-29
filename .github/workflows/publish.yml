@@ -7,16 +7,18 @@ on:
 
 jobs:
   publish:
-    # Only publish when a release commit lands on main (e.g. a merged
-    # "chore: release v0.2.0" PR) or when triggered manually.
-    if: "${{ github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'chore: release') }}"
+    # Only publish from main: when a release commit lands (e.g. a merged "chore: release v0.2.0"
+    # PR) or when triggered manually. A manual run on another branch or tag publishes nothing.
+    if: "${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'chore: release')) }}"
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write # required for npm OIDC trusted publishing
     outputs:
       published: ${{ steps.publish.outcome == 'success' }}
+      exists: ${{ steps.version.outputs.exists }}
       version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
@@ -36,9 +38,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ -n "$(npm view "$name@$version" version 2>/dev/null)" ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
+            # The commit npm recorded at publish time, for a release that is still missing.
+            echo "commit=$(npm view "$name@$version" gitHead 2>/dev/null)" >> "$GITHUB_OUTPUT"
             echo "::notice::$name@$version is already on npm; skipping publish."
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
           fi
       # The pinned Node ships npm >= 11.5.1, which is required for OIDC trusted publishing.
       - if: steps.version.outputs.exists == 'false'
@@ -52,9 +57,10 @@ jobs:
 
   release:
     # Tag and release in a separate job so the job holding id-token: write never has
-    # write access to the repository contents.
+    # write access to the repository contents. It also runs when the version was already on
+    # npm, so a run after a failed release creates the missing one.
     needs: publish
-    if: needs.publish.outputs.published == 'true'
+    if: needs.publish.outputs.published == 'true' || needs.publish.outputs.exists == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -64,4 +70,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.publish.outputs.version }}
-        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
+          COMMIT: ${{ needs.publish.outputs.commit }}
+        run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "::notice::v$VERSION is already released."
+            exit 0
+          fi
+          # Only release a commit on main whose package.json has this version.
+          if [ -z "$COMMIT" ]; then
+            echo "::error::npm has no commit recorded for v$VERSION; create the release by hand."
+            exit 1
+          fi
+          status=$(gh api "repos/$GH_REPO/compare/$COMMIT...main" --jq .status)
+          if [ "$status" != "ahead" ] && [ "$status" != "identical" ]; then
+            echo "::error::v$VERSION on npm was published from $COMMIT, which is not on main."
+            exit 1
+          fi
+          manifest=$(gh api "repos/$GH_REPO/contents/package.json?ref=$COMMIT" --jq .content | base64 -d | jq -r .version)
+          if [ "$manifest" != "$VERSION" ]; then
+            echo "::error::$COMMIT has version $manifest in package.json, not $VERSION."
+            exit 1
+          fi
+          gh release create "v$VERSION" --target "$COMMIT" --title "v$VERSION" --generate-notes
