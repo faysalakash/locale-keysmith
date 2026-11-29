@@ -24,16 +24,20 @@ describe("globFiles", () => {
     expect(matches[0]).toBe(join(root, "keep", "a.json"));
   });
 
-  it("can stay out of linked directories", async () => {
+  it("keeps only linked files inside the confining directory and never enters linked folders", async () => {
     const root = await mkdtemp(join(tmpdir(), "lk-glob-"));
     const outside = await mkdtemp(join(tmpdir(), "lk-glob-outside-"));
     await write(root, "keep/a.json");
     await write(outside, "b.json");
+    await symlink(join(root, "keep", "a.json"), join(root, "keep", "alias.json"));
+    await symlink(join(outside, "b.json"), join(root, "keep", "external.json"));
+    await symlink(join(root, "missing.json"), join(root, "keep", "dangling.json"));
     await symlink(outside, join(root, "linked"));
 
-    expect(await globFiles(["**/*.json"], root)).toHaveLength(2);
-    expect(await globFiles(["**/*.json"], root, { followSymbolicLinks: false })).toEqual([
-      join(root, "keep", "a.json")
+    expect(await globFiles(["**/*.json"], root)).toHaveLength(4);
+    expect((await globFiles(["**/*.json"], root, { confineTo: root })).sort()).toEqual([
+      join(root, "keep", "a.json"),
+      join(root, "keep", "alias.json")
     ]);
   });
 
