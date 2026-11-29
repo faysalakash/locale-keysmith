@@ -40,18 +40,19 @@ pnpm run check       # lint + format:check + build + test (what CI runs)
 
 ## Project layout
 
-| File                 | Responsibility                                     |
-| -------------------- | -------------------------------------------------- |
-| `src/cli.ts`         | Commands, output and exit codes                    |
-| `src/checks.ts`      | The checks behind `missing`, `unused` and `health` |
-| `src/config.ts`      | Loading and validating the config file             |
-| `src/init.ts`        | Config detection for `init`                        |
-| `src/keys.ts`        | Key paths: flatten, get, set, delete, sort         |
-| `src/locale-path.ts` | Recognising locale codes in file and folder names  |
-| `src/parser.ts`      | Reading and writing JSON/YAML, keeping formatting  |
-| `src/scanner.ts`     | Finding locale files and grouping translations     |
-| `src/translate.ts`   | Google Translate requests and placeholder masking  |
-| `src/usage.ts`       | Detecting which keys the source code uses          |
+| File                  | Responsibility                                                     |
+| --------------------- | ------------------------------------------------------------------ |
+| `src/cli.ts`          | Commands, output and exit codes                                    |
+| `src/checks.ts`       | The checks behind `missing`, `unused` and `health`                 |
+| `src/config.ts`       | Loading and validating the config file                             |
+| `src/init.ts`         | Config detection for `init`                                        |
+| `src/keys.ts`         | Key paths: flatten, get, set, delete, sort                         |
+| `src/locale-path.ts`  | Recognising locale codes in file and folder names                  |
+| `src/placeholders.ts` | Finding and comparing `{{name}}`, ICU, tag and `$t()` placeholders |
+| `src/parser.ts`       | Reading and writing JSON/YAML, keeping formatting                  |
+| `src/scanner.ts`      | Finding locale files and grouping translations                     |
+| `src/translate.ts`    | Google Translate requests and placeholder masking                  |
+| `src/usage.ts`        | Detecting which keys the source code uses                          |
 
 ## Pull requests
 

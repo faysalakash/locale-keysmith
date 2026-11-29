@@ -7,6 +7,7 @@ import {
   expectedKeys,
   extraKeys,
   missingKeys,
+  placeholderMismatches,
   pluralFallbackKey,
   typeMismatches
 } from "@/checks";
@@ -147,6 +148,54 @@ describe("typeMismatches across key layouts", () => {
   it("reports nested source keys once where the target holds a single value", () => {
     expect(typeMismatches({ menu: { open: "Open", close: "Close" } }, { menu: "Menu" })).toEqual([
       { key: "menu", source: "object", target: "string" }
+    ]);
+  });
+});
+
+describe("placeholderMismatches", () => {
+  const source = {
+    greeting: "Hello {{name}}, you have <0>{{count}}</0> messages",
+    icu: "{count, plural, one {# item} other {# items}}",
+    link: "Read <1>the guide</1> and $t(brand)",
+    cart: { item_one: "One item", item_other: "{{count}} items" },
+    twice: "{{a}} and {{a}}"
+  };
+
+  it("accepts translations that keep every placeholder, in any order or spacing", () => {
+    const target = {
+      greeting: "Du hast <0>{{ count }}</0> Nachrichten, {{name}}",
+      icu: "{count, plural, one {# Artikel} other {# Artikel}}",
+      link: "$t(brand): lies <1>die Anleitung</1>",
+      cart: {
+        item_one: "{{count}} przedmiot",
+        item_few: "{{count}} przedmioty",
+        item_other: "{{count}} przedmiotów"
+      },
+      twice: "{{a}} und {{a}}"
+    };
+
+    expect(placeholderMismatches(source, target)).toEqual([]);
+  });
+
+  it("reports placeholders that were dropped, misspelled or repeated", () => {
+    const target = {
+      greeting: "Hallo {{nmae}}, du hast {{count}} Nachrichten",
+      icu: "{cuont, plural, one {# Artikel} other {# Artikel}}",
+      link: "Lies <1>die Anleitung</1> und $t(brand) $t(brand)",
+      twice: "{{a}}"
+    };
+
+    expect(placeholderMismatches(source, target)).toEqual([
+      { key: "greeting", missing: ["{{name}}", "<0>", "</0>"], unexpected: ["{{nmae}}"] },
+      { key: "icu", missing: ["{count,plural}"], unexpected: ["{cuont,plural}"] },
+      { key: "link", missing: [], unexpected: ["$t(brand)"] },
+      { key: "twice", missing: ["{{a}}"], unexpected: [] }
+    ]);
+  });
+
+  it("compares a plural form the source lacks with its _other form", () => {
+    expect(placeholderMismatches(source, { cart: { item_few: "{{cnt}} przedmioty" } })).toEqual([
+      { key: "cart.item_few", missing: [], unexpected: ["{{cnt}}"] }
     ]);
   });
 });
