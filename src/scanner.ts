@@ -22,7 +22,10 @@ export interface TranslationFileScan {
 
 /** Splits the files matched by the config globs into locale files and skipped files. */
 export async function scanTranslationFiles(cwd = process.cwd()): Promise<TranslationFileScan> {
-  const paths = await globFiles(loadConfig(cwd).translationFiles, cwd, [`**/${CONFIG_FILENAME}`]);
+  const paths = await globFiles(loadConfig(cwd).translationFiles, cwd, {
+    ignore: [`**/${CONFIG_FILENAME}`],
+    followSymbolicLinks: false
+  });
   const localeFiles: string[] = [];
   const skipped: string[] = [];
 

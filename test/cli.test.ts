@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -289,6 +289,29 @@ describe("cli", () => {
     expect(found).not.toContain("config.json");
     expect(skipped).toContain(join("src", "data", "config.json"));
     expect(await readFile(join(project, "src", "data", "config.json"), "utf8")).toBe(config);
+  });
+
+  it("skips linked locale files and folders", async () => {
+    const project = await createHealthyProject();
+    const outside = await mkdtemp(join(tmpdir(), "locale-keysmith-outside-"));
+    const external = '{\n  "b": "2",\n  "a": "1"\n}\n';
+    await mkdir(join(outside, "fr"));
+    await writeFile(join(outside, "fr.json"), external);
+    await writeFile(join(outside, "fr", "common.json"), external);
+    await symlink(join(outside, "fr.json"), join(project, "locales", "fr.json"));
+    await symlink(join(outside, "fr"), join(project, "locales", "linked"));
+    await writeFile(
+      join(project, "locale-keysmith.config.json"),
+      JSON.stringify({ translationFiles: ["locales/**/*.json"], src: ["src/**/*.ts"] })
+    );
+
+    const scan = await cli(project, ["scan"]);
+    await cli(project, ["sort", "--write"]);
+
+    expect(scan).not.toContain("fr.json");
+    expect(scan).not.toContain("common.json");
+    expect(await readFile(join(outside, "fr.json"), "utf8")).toBe(external);
+    expect(await readFile(join(outside, "fr", "common.json"), "utf8")).toBe(external);
   });
 
   it("compares each set of translations with its own source file", async () => {

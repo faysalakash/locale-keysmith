@@ -319,7 +319,11 @@ The config is checked before any command runs. Wrong types (`"roots": "src"` ins
 `["src"]`), a `sourceLocale` that is not a locale code, and unknown fields (with a "did you
 mean" hint for typos) are all reported together.
 
-`node_modules`, `dist`, and `.next` are always ignored.
+`node_modules`, `dist`, and `.next` are always ignored. Symbolic links are not followed when
+looking for locale files, and no command writes outside the project directory.
+
+Writes replace a file in one step and keep its permissions. A file that changed on disk
+since the command read it is left alone and the command fails, so rerun it.
 
 ### How locale files are recognised
 
