@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +49,16 @@ async function cli(cwd: string, args: string[], status = 0): Promise<string> {
   expect(result.code, result.stderr).toBe(status);
 
   return result.stdout;
+}
+
+/** Every file in the project and its exact contents. */
+async function readTree(root: string): Promise<Record<string, string>> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+  const files = entries.filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
+
+  return Object.fromEntries(
+    await Promise.all(files.map(async (path) => [path, await readFile(path, "utf8")]))
+  );
 }
 
 async function createHealthyProject(): Promise<string> {
@@ -562,6 +572,43 @@ describe("cli output for CI", () => {
 
     expect(code).toBe(2);
     expect(stderr).toContain('"roots" must be an array of strings');
+  });
+});
+
+describe("cli usage errors", () => {
+  it("never writes when --dry-run and --write are both given", async () => {
+    const project = await createProjectCopy();
+    const before = await readTree(project);
+
+    const { stderr, code } = await runCli(project, "remove-unused", "--dry-run", "--write");
+
+    expect(code).toBe(2);
+    expect(stderr).toContain("'--write' cannot be used with option '--dry-run'");
+    expect(await readTree(project)).toEqual(before);
+  });
+
+  it.each([
+    [[","], "Name at least one locale"],
+    [["de,xx!"], '"xx!" is not a locale code'],
+    [[], "required option '--to <locales>' not specified"]
+  ])("rejects translate --to %j before doing any work", async (to, message) => {
+    const project = await createProjectCopy();
+    const { stdout, stderr, code } = await runCli(
+      project,
+      "translate",
+      ...to.flatMap((value) => ["--to", value])
+    );
+
+    expect(code).toBe(2);
+    expect(stderr).toContain(message);
+    expect(stdout).toBe("");
+  });
+
+  it("exits 2 for an unknown command and 0 for --help", async () => {
+    const project = await createProjectCopy();
+
+    expect((await runCli(project, "bogus")).code).toBe(2);
+    expect(await cli(project, ["--help"])).toContain("Usage: locale-keysmith");
   });
 });
 
