@@ -5,7 +5,7 @@ can agree on the approach.
 
 ## Setup
 
-You need **Node.js 26.13.0** and **pnpm 12.16.1**, the versions pinned in `.tool-versions`
+You need **Node.js 26.13.1** and **pnpm 12.23.0**, the versions pinned in `.tool-versions`
 (asdf and mise pick them up automatically). The published package supports Node.js 22.12 and
 newer; CI tests 22.12.0, 22, 24 and 26.
 

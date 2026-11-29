@@ -3,7 +3,7 @@
   "version": "0.3.2",
   "description": "CLI helper for sorting, auditing, cleaning, and translating i18n locale keys.",
   "type": "module",
-  "packageManager": "pnpm@12.16.1",
+  "packageManager": "pnpm@12.23.0",
   "bin": {
     "locale-keysmith": "./dist/cli.js"
   },
