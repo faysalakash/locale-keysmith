@@ -74,6 +74,15 @@ describe("duplicateJsonMembers", () => {
     expect(duplicateJsonMembers('{ "a": "a", "b": { "a": 1 }, "c": ["a", "a"] }')).toEqual([]);
   });
 
+  it("is recorded for YAML too, keeping the last value like JSON", async () => {
+    const path = await writeTemp("en.yaml", "title: One\nnav:\n  home: Home\n  home: Start\ntitle: Two\n");
+
+    expect(readLocaleFile(path)).toMatchObject({
+      data: { title: "Two", nav: { home: "Start" } },
+      duplicateMembers: ["nav.home", "title"]
+    });
+  });
+
   it("is recorded when a JSON locale file is read", async () => {
     const path = await writeTemp("en.json", '{ "title": "One", "title": "Two" }');
 

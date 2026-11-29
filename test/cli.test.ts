@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -311,15 +311,18 @@ describe("cli", () => {
     expect(await readFile(join(project, "src", "data", "config.json"), "utf8")).toBe(config);
   });
 
-  it("skips linked locale files and folders", async () => {
+  it("follows linked locale files only when they stay inside the project", async () => {
     const project = await createHealthyProject();
     const outside = await mkdtemp(join(tmpdir(), "locale-keysmith-outside-"));
-    const external = '{\n  "b": "2",\n  "a": "1"\n}\n';
+    const unsorted = '{\n  "b": "2",\n  "a": "1"\n}\n';
     await mkdir(join(outside, "fr"));
-    await writeFile(join(outside, "fr.json"), external);
-    await writeFile(join(outside, "fr", "common.json"), external);
+    await writeFile(join(outside, "fr.json"), unsorted);
+    await writeFile(join(outside, "fr", "common.json"), unsorted);
     await symlink(join(outside, "fr.json"), join(project, "locales", "fr.json"));
     await symlink(join(outside, "fr"), join(project, "locales", "linked"));
+    await mkdir(join(project, "shared"));
+    await writeFile(join(project, "shared", "it.json"), unsorted);
+    await symlink(join(project, "shared", "it.json"), join(project, "locales", "it.json"));
     await writeFile(
       join(project, "locale-keysmith.config.json"),
       JSON.stringify({ translationFiles: ["locales/**/*.json"], src: ["src/**/*.ts"] })
@@ -328,10 +331,30 @@ describe("cli", () => {
     const scan = await cli(project, ["scan"]);
     await cli(project, ["sort", "--write"]);
 
+    expect(scan).toContain(join("locales", "it.json"));
     expect(scan).not.toContain("fr.json");
     expect(scan).not.toContain("common.json");
-    expect(await readFile(join(outside, "fr.json"), "utf8")).toBe(external);
-    expect(await readFile(join(outside, "fr", "common.json"), "utf8")).toBe(external);
+    expect(await readFile(join(project, "shared", "it.json"), "utf8")).toBe(
+      '{\n  "a": "1",\n  "b": "2"\n}\n'
+    );
+    expect(await readFile(join(outside, "fr.json"), "utf8")).toBe(unsorted);
+    expect(await readFile(join(outside, "fr", "common.json"), "utf8")).toBe(unsorted);
+  });
+
+  it("reports keys repeated in a YAML file instead of failing", async () => {
+    const project = await createHealthyProject();
+    await writeFile(
+      join(project, "locale-keysmith.config.json"),
+      JSON.stringify({ translationFiles: ["locales/*.{json,yaml}"], src: ["src/**/*.ts"] })
+    );
+    await rm(join(project, "locales", "de.json"));
+    await writeFile(join(project, "locales", "de.yaml"), "greeting:\n  hello: Hallo\n  hello: Servus\n");
+
+    const { stdout } = await runCli(project, "health", "--json");
+
+    expect((JSON.parse(stdout) as { issues: unknown[] }).issues).toEqual([
+      expect.objectContaining({ type: "duplicate", locale: "de", key: "greeting.hello" })
+    ]);
   });
 
   it("compares each set of translations with its own source file", async () => {
@@ -743,6 +766,32 @@ describe("cli translate --write", () => {
     expect(code).toBe(0);
     expect(stdout).toContain("de: translated 1 keys");
     expect(await readJson(join(project, "locales", "de.json"))).toEqual({ a: { b: "de: Hello" } });
+  });
+
+  it("checks that an existing target can be written before sending anything", async () => {
+    const log = join(tmpdir(), `locale-keysmith-requests-${process.pid}-readonly.log`);
+    const project = await createProject({
+      "locales/en.json": '{ "a": "Hello", "b": "World" }',
+      "locales/de.json": '{ "a": "Hallo" }'
+    });
+    await chmod(join(project, "locales"), 0o555);
+
+    try {
+      const { stderr, code } = await runCliWithEnv(
+        project,
+        { ...fakeProvider, FAKE_TRANSLATE_LOG: log },
+        "translate",
+        "--to",
+        "de",
+        "--write"
+      );
+
+      expect(code).toBe(2);
+      expect(stderr).toContain("is not writable");
+      await expect(readFile(log, "utf8")).rejects.toThrow();
+    } finally {
+      await chmod(join(project, "locales"), 0o755);
+    }
   });
 
   it("refuses to replace an existing target that the globs exclude", async () => {

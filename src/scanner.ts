@@ -24,7 +24,7 @@ export interface TranslationFileScan {
 export async function scanTranslationFiles(cwd = process.cwd()): Promise<TranslationFileScan> {
   const paths = await globFiles(loadConfig(cwd).translationFiles, cwd, {
     ignore: [`**/${CONFIG_FILENAME}`],
-    followSymbolicLinks: false
+    confineTo: cwd
   });
   const localeFiles: string[] = [];
   const skipped: string[] = [];

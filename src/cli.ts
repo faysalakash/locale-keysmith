@@ -16,7 +16,7 @@ import {
   isSorted,
   sortObjectKeys
 } from "@/keys";
-import { assertCreatable, readLocaleFile, writeLocaleFile } from "@/parser";
+import { assertWritable, readLocaleFile, writeLocaleFile } from "@/parser";
 import { isLocaleCode, localeFilePath, parseLocalePath } from "@/locale-path";
 import { groupLocaleFiles, loadLocaleFiles, scanTranslationFiles } from "@/scanner";
 import type { LocaleGroup } from "@/scanner";
@@ -345,9 +345,7 @@ program
 
     // Every destination is checked before the first request, so a bad one costs nothing.
     for (const { target } of jobs) {
-      if (target.original === undefined) {
-        assertCreatable(target.path, { root: process.cwd() });
-      }
+      assertWritable(target, { root: process.cwd() });
     }
 
     for (const { source, locale, target } of jobs) {

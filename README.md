@@ -219,8 +219,8 @@ never in the URL.
 - **Existing translations are never replaced.** A key is written with the same layout as in
   the source (a dotted `"cart.title"` key stays dotted). When the target already holds
   something else in its place, such as text where the source has nested keys, the key is
-  skipped with a warning. If a target file exists but is not among the scanned locale files,
-  the command stops before sending anything.
+  skipped with a warning. If a target file exists but is not among the scanned locale
+  files, or cannot be written, the command stops before sending anything.
 - Keys are sent in batches of up to 100 strings per request.
 
 #### Getting an API key
@@ -327,8 +327,9 @@ The config is checked before any command runs. Wrong types (`"roots": "src"` ins
 `["src"]`), a `sourceLocale` that is not a locale code, and unknown fields (with a "did you
 mean" hint for typos) are all reported together.
 
-`node_modules`, `dist`, and `.next` are always ignored. Symbolic links are not followed when
-looking for locale files, and no command writes outside the project directory.
+`node_modules`, `dist`, and `.next` are always ignored. A linked locale file is used only
+when it points inside the project, linked folders are not entered, and no command writes
+outside the project directory.
 
 Writes replace a file in one step and keep its permissions. A file that changed on disk
 since the command read it is left alone and the command fails, so rerun it.

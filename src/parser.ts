@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -11,8 +13,9 @@ import {
   statSync,
   writeFileSync
 } from "node:fs";
-import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve } from "node:path";
 import YAML from "yaml";
+import { isInside } from "@/glob";
 import { parseLocalePath } from "@/locale-path";
 import type { LocaleFile, LocaleObject } from "@/types";
 
@@ -21,10 +24,16 @@ export function readLocaleFile(path: string): LocaleFile {
   const raw = readFileSync(path, "utf8");
 
   let parsed: unknown = {};
+  let duplicateMembers: string[] = [];
 
   if (raw.trim() !== "") {
     try {
-      parsed = format === "json" ? JSON.parse(raw) : YAML.parse(raw);
+      if (format === "json") {
+        parsed = JSON.parse(raw);
+        duplicateMembers = duplicateJsonMembers(raw);
+      } else {
+        ({ parsed, duplicateMembers } = parseYaml(raw));
+      }
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       throw new Error(`Failed to parse ${path}: ${detail}`, { cause: error });
@@ -44,9 +53,51 @@ export function readLocaleFile(path: string): LocaleFile {
     format,
     data: parsed as LocaleObject,
     original: raw,
-    // YAML rejects repeated keys while parsing; JSON.parse silently keeps the last one.
-    ...(format === "json" && { duplicateMembers: duplicateJsonMembers(raw) })
+    duplicateMembers
   };
+}
+
+/**
+ * Parses YAML like `YAML.parse`, but reports repeated keys instead of failing on them, so
+ * `health` lists them like repeated JSON keys. The last value wins, as in JSON. The library's
+ * own unique-key check is skipped because it is quadratic in the size of a map.
+ */
+function parseYaml(raw: string): { parsed: unknown; duplicateMembers: string[] } {
+  const doc = YAML.parseDocument(raw, { uniqueKeys: false });
+
+  for (const warning of doc.warnings) {
+    process.emitWarning(warning);
+  }
+
+  if (doc.errors.length > 0) {
+    throw doc.errors[0];
+  }
+
+  const duplicateMembers: string[] = [];
+  const walk = (node: unknown, prefix: string): void => {
+    const path = (segment: string): string => (prefix ? `${prefix}.${segment}` : segment);
+
+    if (YAML.isMap(node)) {
+      const seen = new Set<string>();
+
+      for (const pair of node.items) {
+        const key = String(YAML.isScalar(pair.key) ? pair.key.value : pair.key);
+
+        if (seen.has(key)) {
+          duplicateMembers.push(path(key));
+        }
+
+        seen.add(key);
+        walk(pair.value, path(key));
+      }
+    } else if (YAML.isSeq(node)) {
+      node.items.forEach((item, index) => walk(item, path(String(index))));
+    }
+  };
+
+  walk(doc.contents, "");
+
+  return { parsed: doc.toJS(), duplicateMembers };
 }
 
 /** Key paths repeated within the same object of a valid JSON text, e.g. `a.b` in `{"a":{"b":1,"b":2}}`. */
@@ -140,6 +191,27 @@ export function inferLocale(path: string): string {
 }
 
 /**
+ * Throws unless `writeLocaleFile` can save `file`: it must stay inside root, its folder must
+ * be writable, and a new file must not exist yet. Run it before expensive work such as a
+ * translation request, so a bad destination fails early.
+ */
+export function assertWritable(file: LocaleFile, options: WriteOptions = {}): void {
+  if (file.original === undefined) {
+    assertCreatable(file.path, options);
+
+    return;
+  }
+
+  const target = realpathSync(file.path);
+
+  if (options.root !== undefined) {
+    assertInside(options.root, target, file.path);
+  }
+
+  assertWritableDirectory(dirname(target), file.path);
+}
+
+/**
  * Throws unless `path` can be created as a new locale file: nothing may exist there yet (a
  * file that exists but was not scanned would otherwise be replaced) and it must be inside root.
  */
@@ -147,13 +219,15 @@ export function assertCreatable(path: string, options: WriteOptions = {}): void 
   if (lstatSync(path, { throwIfNoEntry: false })) {
     throw new Error(
       `${path} already exists but is not one of the scanned locale files, so it was not read. ` +
-        "Add it to translationFiles (links are not followed) or move it away."
+        "Add it to translationFiles (a link must point inside the project) or move it away."
     );
   }
 
   if (options.root !== undefined) {
     assertInside(options.root, resolveExisting(dirname(path)), path);
   }
+
+  assertWritableDirectory(nearestExisting(dirname(path)), path);
 }
 
 function createFile(path: string, content: string, root: string | undefined): void {
@@ -204,23 +278,35 @@ function replaceFile(path: string, content: string, original: string, root: stri
 
 /** The real path of `path`, resolving links in the part of it that already exists. */
 function resolveExisting(path: string): string {
+  const existing = nearestExisting(path);
+
+  return join(realpathSync(existing), relative(existing, resolve(path)));
+}
+
+function nearestExisting(path: string): string {
   let existing = resolve(path);
-  const missing: string[] = [];
 
   while (!existsSync(existing)) {
-    missing.unshift(basename(existing));
     existing = dirname(existing);
   }
 
-  return join(realpathSync(existing), ...missing);
+  return existing;
 }
 
 function assertInside(root: string, resolved: string, path: string): void {
   const base = realpathSync(root);
-  const fromBase = relative(base, resolved);
 
-  if (fromBase === ".." || fromBase.startsWith(`..${sep}`) || isAbsolute(fromBase)) {
+  if (!isInside(base, resolved)) {
     throw new Error(`Refusing to write ${path}: it resolves to ${resolved}, outside ${base}.`);
+  }
+}
+
+// Replacing or creating a file needs write access to its folder.
+function assertWritableDirectory(directory: string, path: string): void {
+  try {
+    accessSync(directory, constants.W_OK);
+  } catch (error) {
+    throw new Error(`Cannot write ${path}: ${directory} is not writable.`, { cause: error });
   }
 }
 
