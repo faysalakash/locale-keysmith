@@ -124,6 +124,7 @@ program
     }
 
     if (options.write) {
+      assertChangesWritable(changes);
       applyChanges(changes, saveFile);
     }
 
@@ -314,6 +315,7 @@ program
     }
 
     if (options.write) {
+      assertChangesWritable(changes);
       applyChanges(changes, saveFile);
     }
 
@@ -558,6 +560,13 @@ function parseLocaleList(value: string): string[] {
   }
 
   return [...new Set(locales.map(parseLocale))];
+}
+
+/** Checks every file of a plan before the first write, so a plan is applied whole or not at all. */
+function assertChangesWritable(changes: FileChange[]): void {
+  for (const { file } of changes) {
+    assertWritable(file, { root: process.cwd() });
+  }
 }
 
 /** Writes a locale file; writes never leave the project directory. */

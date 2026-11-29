@@ -240,6 +240,26 @@ describe("writeLocaleFile", () => {
     expect(await readdir(join(path, ".."))).toEqual(["de.json"]);
   });
 
+  it("refuses to rewrite a file with a key repeated in one object", async () => {
+    const original = '{ "a": "first", "a": "second" }\n';
+    const path = await writeTemp("de.json", original);
+    const file = readLocaleFile(path);
+
+    expect(() => writeLocaleFile(file)).toThrow("repeats a in one object");
+    expect(await readFile(path, "utf8")).toBe(original);
+  });
+
+  it("leaves a file alone while another process holds its lock", async () => {
+    const path = await writeTemp("de.json", '{ "a": "1" }\n');
+    const file = readLocaleFile(path);
+    await writeFile(join(path, "..", ".de.json.lock"), "");
+    file.data = { a: "2" };
+
+    expect(() => writeLocaleFile(file)).toThrow("is being written by another process");
+    expect(await readFile(path, "utf8")).toBe('{ "a": "1" }\n');
+    expect((await readdir(join(path, ".."))).sort()).toEqual([".de.json.lock", "de.json"]);
+  });
+
   it("keeps the file's permissions and leaves no temporary file behind", async () => {
     const path = await writeTemp("de.json", '{ "a": "1" }\n');
     await chmod(path, 0o640);

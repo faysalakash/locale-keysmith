@@ -440,6 +440,22 @@ describe("cli", () => {
     ]);
   });
 
+  it("writes nothing when one file of a plan repeats a key", async () => {
+    const project = await createHealthyProject();
+    await writeFile(
+      join(project, "locales", "en.json"),
+      '{\n  "z": "Z",\n  "greeting": { "hello": "Hello" }\n}\n'
+    );
+    await writeFile(join(project, "locales", "de.json"), '{\n  "z": "Z",\n  "a": "A",\n  "z": "Zett"\n}\n');
+    const before = await readTree(project);
+
+    const { stderr, code } = await runCli(project, "sort", "--write");
+
+    expect(code).toBe(2);
+    expect(stderr).toContain("repeats z in one object");
+    expect(await readTree(project)).toEqual(before);
+  });
+
   it("reports keys that only the raw JSON shows to be repeated or mismatched", async () => {
     const project = await createHealthyProject();
     await writeFile(

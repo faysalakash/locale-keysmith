@@ -321,7 +321,8 @@ npx locale-keysmith health --json
 
 Configuration is **optional**. With no config file, locale-keysmith scans **only the `src`
 folder** — it looks there for locale files (`.json`, `.yml`, `.yaml`) and for source usage,
-and any writes are confined to it.
+and only rewrites the locale files it finds there (a linked one may point elsewhere in the
+project).
 
 Create `locale-keysmith.config.json` in your project root to customise behaviour.
 
@@ -369,7 +370,10 @@ when it points inside the project, linked folders are not entered, and no comman
 outside the project directory.
 
 Writes replace a file in one step and keep its permissions. A file that changed on disk
-since the command read it is left alone and the command fails, so rerun it.
+since the command read it is left alone and the command fails, so rerun it. A file that repeats
+a key in one object is never rewritten, since only the last value would survive; `health`
+reports it as `duplicate` so you can merge the values by hand. `sort` and `remove-unused`
+check every file before writing the first one.
 
 ### How locale files are recognised
 
