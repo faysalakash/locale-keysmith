@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import {
   accessSync,
   chmodSync,
+  closeSync,
   constants,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -171,6 +173,8 @@ export interface WriteOptions {
  * only created if nothing exists at its path yet.
  */
 export function writeLocaleFile(file: LocaleFile, options: WriteOptions = {}): void {
+  assertNoRepeatedKeys(file);
+
   const content =
     file.format === "json" ? toJson(file.data, file.original) : toYaml(file.data, file.original);
 
@@ -196,6 +200,8 @@ export function inferLocale(path: string): string {
  * translation request, so a bad destination fails early.
  */
 export function assertWritable(file: LocaleFile, options: WriteOptions = {}): void {
+  assertNoRepeatedKeys(file);
+
   if (file.original === undefined) {
     assertCreatable(file.path, options);
 
@@ -266,13 +272,48 @@ function replaceFile(path: string, content: string, original: string, root: stri
   try {
     chmodSync(temporary, mode);
 
-    if (readFileSync(target, "utf8") !== original) {
-      throw new Error(`${path} changed on disk while the command was running; it was left as it is.`);
-    }
+    // The lock covers the check and the rename, so two writers cannot both pass the check.
+    withLock(target, path, () => {
+      if (readFileSync(target, "utf8") !== original) {
+        throw new Error(`${path} changed on disk while the command was running; it was left as it is.`);
+      }
 
-    renameSync(temporary, target);
+      renameSync(temporary, target);
+    });
   } finally {
     rmSync(temporary, { force: true });
+  }
+}
+
+function withLock(target: string, path: string, action: () => void): void {
+  const lock = join(dirname(target), `.${basename(target)}.lock`);
+
+  try {
+    closeSync(openSync(lock, "wx"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new Error(
+        `${path} is being written by another process; it was left as it is. If no other process is running, delete ${lock}.`,
+        { cause: error }
+      );
+    }
+
+    throw error;
+  }
+
+  try {
+    action();
+  } finally {
+    rmSync(lock, { force: true });
+  }
+}
+
+// Rewriting such a file would silently keep only the last value of each repeated key.
+function assertNoRepeatedKeys(file: LocaleFile): void {
+  if (file.duplicateMembers?.length) {
+    throw new Error(
+      `${file.path} repeats ${file.duplicateMembers.join(", ")} in one object, and rewriting it would keep only the last value. Remove the repeats by hand first.`
+    );
   }
 }
 
