@@ -17,6 +17,7 @@ describe("loadConfig", () => {
     expect(config.translationFiles).toEqual(["src/**/*.{json,yml,yaml}"]);
     expect(config.src).toEqual(["src/**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte}"]);
     expect(config.ignoreKeys).toEqual([]);
+    expect(config.locales).toEqual([]);
   });
 
   it("derives translationFiles and src from user-provided roots", async () => {
@@ -129,6 +130,13 @@ describe("validateConfig", () => {
       '"sourceLocale" must be a locale code such as "en" or "pt-BR", found "english"'
     );
     expect(() => validateConfig({ sourceLocale: 1 })).toThrow('"sourceLocale" must be a string');
+  });
+
+  it("rejects locales that are not locale codes", () => {
+    expect(() => validateConfig({ locales: ["de", "german", "fr"] })).toThrow(
+      '"locales" must list locale codes such as "de" or "pt-BR", found ["german"]'
+    );
+    expect(validateConfig({ locales: ["de", "pt-BR"] })).toEqual({ locales: ["de", "pt-BR"] });
   });
 
   it("rejects unknown fields and suggests the closest known one", () => {

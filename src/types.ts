@@ -21,4 +21,6 @@ export interface LocaleLintConfig {
   translationFiles: string[];
   src: string[];
   ignoreKeys: string[];
+  /** Locales every set of translations must have a file for; empty means no requirement. */
+  locales: string[];
 }

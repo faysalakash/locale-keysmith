@@ -11,7 +11,7 @@ export const SOURCE_EXTENSIONS = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue",
 
 const DEFAULT_ROOTS = ["src"];
 
-const STRING_LIST_FIELDS = ["roots", "translationFiles", "src", "ignoreKeys"] as const;
+const STRING_LIST_FIELDS = ["roots", "translationFiles", "src", "ignoreKeys", "locales"] as const;
 
 // `$schema` is accepted so editors can attach a JSON schema to the file.
 const KNOWN_FIELDS = ["$schema", "sourceLocale", ...STRING_LIST_FIELDS];
@@ -32,7 +32,8 @@ export function loadConfig(cwd = process.cwd()): LocaleLintConfig {
     roots,
     translationFiles: userConfig.translationFiles ?? roots.map((root) => rootGlob(root, LOCALE_EXTENSIONS)),
     src: userConfig.src ?? roots.map((root) => rootGlob(root, SOURCE_EXTENSIONS)),
-    ignoreKeys: userConfig.ignoreKeys ?? []
+    ignoreKeys: userConfig.ignoreKeys ?? [],
+    locales: userConfig.locales ?? []
   });
 }
 
@@ -76,6 +77,14 @@ export function validateConfig(value: unknown): Partial<LocaleLintConfig> {
       problems.push(`"${field}" must be an array of strings: use ["${list}"] instead of "${list}"`);
     } else if (!Array.isArray(list) || list.some((item) => typeof item !== "string" || item.trim() === "")) {
       problems.push(`"${field}" must be an array of non-empty strings, found ${describe(list)}`);
+    }
+  }
+
+  if (Array.isArray(config.locales)) {
+    const invalid = config.locales.filter((locale) => typeof locale === "string" && !isLocaleCode(locale));
+
+    if (invalid.length > 0) {
+      problems.push(`"locales" must list locale codes such as "de" or "pt-BR", found ${describe(invalid)}`);
     }
   }
 

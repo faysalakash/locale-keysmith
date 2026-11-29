@@ -129,6 +129,7 @@ unused draft.placeholder
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `unsorted`      | The file's keys are not in alphabetical order (fix with `sort --write`).                                                     |
 | `duplicate`     | A key is written twice: `"nav.home"` and `"nav": { "home" }`, or twice in one object.                                        |
+| `missing-file`  | A locale listed in `locales` has no file for this set of translations.                                                       |
 | `missing`       | A key from the source locale is absent in this locale.                                                                       |
 | `extra`         | This locale has a key the source locale does not (often a leftover).                                                         |
 | `empty`         | The value is an empty or whitespace-only string, or `null`.                                                                  |
@@ -146,6 +147,10 @@ npx locale-keysmith missing
 ```
 
 Lists, per non-source locale, the keys that exist in the source locale but are absent.
+
+With `locales` in the config, it also lists translation files that do not exist at all, such
+as a `de/checkout.json` that was never created or was deleted. Without it, only files that
+exist are compared.
 
 Plural keys follow each language's plural rules, as i18next does: English `item_one` /
 `item_other` means Polish needs `item_one`, `item_few`, `item_many` and `item_other`, while
@@ -199,11 +204,12 @@ npx locale-keysmith translate --from en --to de,fr --write
 
 Translates the source locale's missing keys into each target locale using the Google
 Translate API. A target locale that has no file yet is created next to the source file. Keys
-matching `ignoreKeys` are not translated, including plural forms such as `*_few`.
+matching `ignoreKeys` are not translated, including plural forms such as `*_few`. Without
+`--to`, it translates into every locale listed in `locales` in the config.
 
 | Option            | Default                 | Description                                     |
 | ----------------- | ----------------------- | ----------------------------------------------- |
-| `--to <locales>`  | —                       | Comma-separated target locales (required).      |
+| `--to <locales>`  | `locales` (config)      | Comma-separated target locales.                 |
 | `--from <locale>` | `sourceLocale` (config) | Source locale to translate from.                |
 | `--write`         | off                     | Write results to disk (otherwise preview only). |
 
@@ -309,19 +315,21 @@ set either explicitly, which overrides the derived globs:
   "roots": ["src"],
   "translationFiles": ["src/locales/*.{json,yml,yaml}", "public/locales/**/*.{json,yml,yaml}"],
   "src": ["src/**/*.{ts,tsx,js,jsx,vue}"],
-  "ignoreKeys": ["debug.*"]
+  "ignoreKeys": ["debug.*"],
+  "locales": ["en", "de", "fr"]
 }
 ```
 
 ### Fields and defaults
 
-| Field              | Default                                                   | Purpose                                               |
-| ------------------ | --------------------------------------------------------- | ----------------------------------------------------- |
-| `sourceLocale`     | `"en"`                                                    | Locale treated as the source of truth.                |
-| `roots`            | `["src"]`                                                 | Folders to scan for locale files and source usage.    |
-| `translationFiles` | `<root>/**/*.{json,yml,yaml}` per root                    | Globs for locale files (overrides the derived globs). |
-| `src`              | `<root>/**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte}` per root | Globs for source files (overrides the derived globs). |
-| `ignoreKeys`       | `[]`                                                      | Key patterns excluded from audits (`*` wildcard).     |
+| Field              | Default                                                   | Purpose                                                 |
+| ------------------ | --------------------------------------------------------- | ------------------------------------------------------- |
+| `sourceLocale`     | `"en"`                                                    | Locale treated as the source of truth.                  |
+| `roots`            | `["src"]`                                                 | Folders to scan for locale files and source usage.      |
+| `translationFiles` | `<root>/**/*.{json,yml,yaml}` per root                    | Globs for locale files (overrides the derived globs).   |
+| `src`              | `<root>/**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte}` per root | Globs for source files (overrides the derived globs).   |
+| `ignoreKeys`       | `[]`                                                      | Key patterns excluded from audits (`*` wildcard).       |
+| `locales`          | `[]`                                                      | Locales every set of translations must have a file for. |
 
 The config is checked before any command runs. Wrong types (`"roots": "src"` instead of
 `["src"]`), a `sourceLocale` that is not a locale code, and unknown fields (with a "did you
