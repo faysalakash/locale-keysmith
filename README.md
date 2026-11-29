@@ -181,6 +181,7 @@ npx locale-keysmith remove-unused --write      # delete unused keys and re-sort
 
 Removes unused keys from **every** locale file (not just the source), then re-sorts them.
 It lists every key it removes; without `--write` it only lists the keys that would be removed.
+`--dry-run` and `--write` cannot be combined.
 
 > **Warning:** `--write` deletes translations. Commit your work first and read the list it prints: a key
 > that your code builds entirely at runtime cannot be detected (see
@@ -257,7 +258,7 @@ Exit codes:
 | ---- | --------------------------------------------------------------------------------- |
 | `0`  | Nothing to report.                                                                |
 | `1`  | `missing`, `unused` or `health` found something.                                  |
-| `2`  | The command itself failed (invalid config, unreadable locale file, API error...). |
+| `2`  | The command itself failed (invalid option or config, unreadable file, API error). |
 
 `scan`, `missing`, `unused` and `health` accept `--json` and print a machine-readable
 result on stdout (warnings go to stderr, so stdout always parses):

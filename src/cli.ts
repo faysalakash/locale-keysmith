@@ -3,7 +3,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import chalk from "chalk";
-import { Command } from "commander";
+import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import { duplicateKeys, emptyValueKeys, extraKeys, missingKeys, typeMismatches } from "@/checks";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
 import { detectConfig } from "@/init";
@@ -16,7 +16,7 @@ import {
   sortObjectKeys
 } from "@/keys";
 import { readLocaleFile, writeLocaleFile } from "@/parser";
-import { localeFilePath, parseLocalePath } from "@/locale-path";
+import { isLocaleCode, localeFilePath, parseLocalePath } from "@/locale-path";
 import { groupLocaleFiles, loadLocaleFiles, scanTranslationFiles } from "@/scanner";
 import type { LocaleGroup } from "@/scanner";
 import { translateMissingKeys } from "@/translate";
@@ -26,7 +26,7 @@ import { findKeyUsage, isKeyUsed } from "@/usage";
 import type { KeyUsage } from "@/usage";
 
 // 1 = the check found issues (missing/unused keys, unhealthy files); 2 = the command itself
-// failed (bad config, unreadable file, API error), so CI can tell the two apart.
+// failed (bad options or config, unreadable file, API error), so CI can tell the two apart.
 const EXIT_ISSUES = 1;
 const EXIT_ERROR = 2;
 
@@ -38,7 +38,9 @@ const program = new Command();
 program
   .name("locale-keysmith")
   .description("Sort, audit, clean, and translate locale files")
-  .version(version);
+  .version(version)
+  // Throw instead of exiting, so usage errors get EXIT_ERROR rather than Commander's 1.
+  .exitOverride();
 
 program
   .command("init")
@@ -269,7 +271,7 @@ program
   .command("remove-unused")
   .description("Remove unused translation keys from all locale files")
   .option("--dry-run", "Preview changes without writing to disk")
-  .option("--write", "Write changes to disk")
+  .addOption(new Option("--write", "Write changes to disk").conflicts("dryRun"))
   .action(async (options: { dryRun?: boolean; write?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(config.sourceLocale);
@@ -322,18 +324,13 @@ program
 program
   .command("translate")
   .description("Translate missing keys from the source locale")
-  .requiredOption("--to <locales>", "Comma-separated target locales")
-  .option("--from <locale>", "Source locale (default: sourceLocale from the config)")
+  .requiredOption("--to <locales>", "Comma-separated target locales", parseLocaleList)
+  .option("--from <locale>", "Source locale (default: sourceLocale from the config)", parseLocale)
   .option("--write", "Write changes to disk")
-  .action(async (options: { to: string; from?: string; write?: boolean }) => {
+  .action(async (options: { to: string[]; from?: string; write?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(options.from ?? config.sourceLocale);
-    const targetLocales = new Set(
-      options.to
-        .split(",")
-        .map((locale) => locale.trim())
-        .filter(Boolean)
-    );
+    const targetLocales = options.to;
 
     for (const { source, targets } of groups) {
       const sourceKeys = filterIgnoredKeys(flattenKeys(source.data), config.ignoreKeys);
@@ -394,6 +391,13 @@ program
   });
 
 program.parseAsync().catch((error: unknown) => {
+  if (error instanceof CommanderError) {
+    // Commander has already printed the problem (or the help or version it was asked for).
+    process.exitCode = error.exitCode === 0 ? 0 : EXIT_ERROR;
+
+    return;
+  }
+
   console.error(chalk.red(error instanceof Error ? error.message : String(error)));
   process.exitCode = EXIT_ERROR;
 });
@@ -417,6 +421,29 @@ async function loadGroups(sourceLocale: string): Promise<SourcedGroup[]> {
   }
 
   return sourced;
+}
+
+function parseLocale(value: string): string {
+  const locale = value.trim();
+
+  if (!isLocaleCode(locale)) {
+    throw new InvalidArgumentError(`"${locale}" is not a locale code such as "de" or "pt-BR".`);
+  }
+
+  return locale;
+}
+
+function parseLocaleList(value: string): string[] {
+  const locales = value
+    .split(",")
+    .map((locale) => locale.trim())
+    .filter(Boolean);
+
+  if (locales.length === 0) {
+    throw new InvalidArgumentError('Name at least one locale, e.g. "de" or "de,fr".');
+  }
+
+  return [...new Set(locales.map(parseLocale))];
 }
 
 /** Writes a locale file; writes never leave the project directory. */
