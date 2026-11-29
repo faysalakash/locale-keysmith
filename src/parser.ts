@@ -234,13 +234,15 @@ function toJson(data: LocaleObject, original: string | undefined): string {
 
 /**
  * Serializes `data` as YAML, carrying comments over from the original file by key path
- * so that sorting or removing keys does not strip them.
+ * so that sorting or removing keys does not strip them, and keeping its indentation, list
+ * style and line endings. Long lines are never folded.
  */
 function toYaml(data: LocaleObject, original: string | undefined): string {
   const doc = new YAML.Document(data);
 
   if (original) {
-    const previous = YAML.parseDocument(original);
+    // Already checked when it was read; the library's unique-key check is quadratic.
+    const previous = YAML.parseDocument(original, { uniqueKeys: false });
     doc.comment = previous.comment;
     doc.commentBefore = previous.commentBefore;
 
@@ -250,7 +252,17 @@ function toYaml(data: LocaleObject, original: string | undefined): string {
     }
   }
 
-  return doc.toString();
+  const text = doc.toString({ ...yamlLayout(original ?? ""), lineWidth: 0 });
+
+  return original?.includes("\r\n") ? text.replaceAll("\n", "\r\n") : text;
+}
+
+function yamlLayout(original: string): { indent: number; indentSeq: boolean } {
+  const indent = /^( +)\S/m.exec(original)?.[1].length ?? 2;
+  // `key:` followed by `- item` at the same indentation, rather than indented below it.
+  const flushSequence = /^( *)[^\s#-][^\n]*:[ \t]*\r?\n(?:\1#[^\n]*\r?\n)*\1- /m.test(original);
+
+  return { indent, indentSeq: !flushSequence };
 }
 
 // yaml attaches a file header to the first key; split it off at the last blank line so
@@ -272,11 +284,12 @@ function takeFileHeader(map: YAML.YAMLMap): string | null {
 function copyComments(from: YAML.YAMLMap, to: YAML.YAMLMap): void {
   to.comment = from.comment;
 
+  const originals = new Map(
+    from.items.flatMap((pair) => (YAML.isScalar(pair.key) ? [[String(pair.key.value), pair] as const] : []))
+  );
+
   for (const pair of to.items) {
-    const match = from.items.find(
-      (candidate) =>
-        YAML.isScalar(candidate.key) && YAML.isScalar(pair.key) && candidate.key.value === pair.key.value
-    );
+    const match = YAML.isScalar(pair.key) ? originals.get(String(pair.key.value)) : undefined;
 
     if (!match || !YAML.isNode(match.key) || !YAML.isNode(pair.key)) {
       continue;
@@ -298,6 +311,8 @@ function copyComments(from: YAML.YAMLMap, to: YAML.YAMLMap): void {
       }
 
       copyComments(match.value, pair.value);
+    } else if (YAML.isSeq(match.value) && YAML.isSeq(pair.value)) {
+      copySequenceComments(match.value, pair.value);
     } else if (YAML.isNode(match.value) && YAML.isNode(pair.value)) {
       pair.value.commentBefore = match.value.commentBefore;
       pair.value.comment = match.value.comment;
@@ -310,4 +325,25 @@ function copyComments(from: YAML.YAMLMap, to: YAML.YAMLMap): void {
   if (YAML.isNode(first)) {
     first.spaceBefore = false;
   }
+}
+
+// List items are never reordered, so their comments are copied by position.
+function copySequenceComments(from: YAML.YAMLSeq, to: YAML.YAMLSeq): void {
+  to.commentBefore = from.commentBefore;
+  to.comment = from.comment;
+
+  to.items.forEach((item, index) => {
+    const original = from.items[index];
+
+    if (YAML.isMap(original) && YAML.isMap(item)) {
+      item.commentBefore = original.commentBefore;
+      copyComments(original, item);
+    } else if (YAML.isSeq(original) && YAML.isSeq(item)) {
+      copySequenceComments(original, item);
+    } else if (YAML.isNode(original) && YAML.isNode(item)) {
+      item.commentBefore = original.commentBefore;
+      item.comment = original.comment;
+      item.spaceBefore = original.spaceBefore;
+    }
+  });
 }
