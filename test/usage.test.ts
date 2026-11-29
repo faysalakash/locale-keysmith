@@ -6,6 +6,7 @@ import {
   collectCatalogUsage,
   collectKeyUsage,
   collectUsedKeys,
+  explainKeyUsage,
   findKeyUsage,
   findUsedKeys,
   isKeyUsed,
@@ -235,6 +236,34 @@ describe("usageInNamespace", () => {
 
   it("applies every reference when the files have no namespace", () => {
     expect(isKeyUsed("title", usageInNamespace(usage))).toBe(true);
+  });
+});
+
+describe("explainKeyUsage", () => {
+  it("lists every way a key counts as used", () => {
+    const usage = collectKeyUsage(
+      't("cart"); t(`cart.${x}`); t("cart.item", { count }); t("cart.item_one");'
+    );
+
+    expect(explainKeyUsage("cart.item_one", usage)).toEqual([
+      { kind: "direct", via: "cart.item_one" },
+      { kind: "dynamic", via: "cart." },
+      { kind: "object", via: "cart" },
+      { kind: "plural-or-context", via: "cart.item" }
+    ]);
+    expect(explainKeyUsage("other", usage)).toEqual([]);
+  });
+
+  it("records where each reference was found when asked", () => {
+    const usage = { keys: new Set<string>(), prefixes: new Set<string>(), references: new Map() };
+    collectKeyUsage('const a = 1;\nt("app.title");\n\nt(`theme.${mode}`);', usage, "src/app.ts");
+    collectCatalogUsage({ footer: { note: "$t(app.title) rocks" } }, usage, "locales/en.json");
+
+    expect(usage.references.get("app.title")).toEqual([
+      { file: "src/app.ts", line: 2 },
+      { file: "locales/en.json", from: "footer.note" }
+    ]);
+    expect(usage.references.get("theme.")).toEqual([{ file: "src/app.ts", line: 4 }]);
   });
 });
 

@@ -989,6 +989,74 @@ describe("cli required locales", () => {
   });
 });
 
+describe("cli why", () => {
+  it("shows where a key is used, and exits 1 for an unused one", async () => {
+    const project = await createHealthyProject();
+    await writeFile(
+      join(project, "locales", "en.json"),
+      JSON.stringify({ brand: "Acme", greeting: { hello: "Hello $t(brand)" }, old: "Old", debug: "Debug" })
+    );
+    await writeFile(
+      join(project, "locale-keysmith.config.json"),
+      JSON.stringify({ translationFiles: ["locales/*.json"], src: ["src/**/*.ts"], ignoreKeys: ["debug"] })
+    );
+    await writeFile(join(project, "src", "app.ts"), '// greeting\nt("greeting.hello");\n');
+
+    const hello = await cli(project, ["why", "greeting.hello"]);
+    const brand = await cli(project, ["why", "brand"]);
+    const old = await cli(project, ["why", "old"], 1);
+    const debug = await cli(project, ["why", "debug"]);
+    const json = JSON.parse(await cli(project, ["why", "brand", "--json"])) as unknown;
+    const missing = await runCli(project, "why", "nope");
+
+    expect(hello).toContain(`referenced directly:\n    ${join("src", "app.ts")}:2`);
+    expect(brand).toContain(`${join("locales", "en.json")} (in greeting.hello)`);
+    expect(old).toContain("not used: nothing references it, so remove-unused would delete it");
+    expect(debug).toContain("matches ignoreKeys");
+    expect(json).toEqual({
+      results: [
+        {
+          file: join("locales", "en.json"),
+          key: "brand",
+          used: true,
+          ignored: false,
+          reasons: [
+            {
+              kind: "direct",
+              via: "brand",
+              references: [{ file: join("locales", "en.json"), from: "greeting.hello" }]
+            }
+          ]
+        }
+      ]
+    });
+    expect(missing.code).toBe(2);
+    expect(missing.stderr).toContain('"nope" is not a key in any "en" locale file.');
+  });
+
+  it("resolves a namespaced key against its own namespace", async () => {
+    const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
+    const files: Record<string, string> = {
+      "locale-keysmith.config.json": JSON.stringify({ roots: ["locales", "src"] }),
+      "locales/en/account.json": '{ "title": "Account" }',
+      "locales/en/home.json": '{ "title": "Home" }',
+      "src/app.ts": 't("account:title");'
+    };
+
+    for (const [path, contents] of Object.entries(files)) {
+      await mkdir(dirname(join(project, path)), { recursive: true });
+      await writeFile(join(project, path), contents);
+    }
+
+    const both = await cli(project, ["why", "title"], 1);
+    const account = await cli(project, ["why", "account:title"]);
+
+    expect(both).toContain(`title (${join("locales", "en", "account.json")})\n  referenced directly`);
+    expect(both).toContain(`title (${join("locales", "en", "home.json")})\n  not used`);
+    expect(account).not.toContain("home.json");
+  });
+});
+
 describe("cli usage errors", () => {
   it("never writes when --dry-run and --write are both given", async () => {
     const project = await createProjectCopy();
