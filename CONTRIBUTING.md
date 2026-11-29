@@ -70,3 +70,7 @@ For maintainers:
 3. The Publish workflow publishes to npm through trusted publishing (with provenance), then
    creates the `vX.Y.Z` tag and a GitHub release with generated notes. A version that is
    already on npm is skipped.
+4. If npm got the version but the release was not created, run the Publish workflow by hand
+   on `main`. It creates the missing release for the commit npm recorded, after checking that
+   the commit is on `main` and has that version. The workflow never publishes from another
+   branch or tag.
