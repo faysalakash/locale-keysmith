@@ -180,6 +180,8 @@ npx locale-keysmith remove-unused --write      # delete unused keys and re-sort
 ```
 
 Removes unused keys from **every** locale file (not just the source), then re-sorts them.
+When a whole plural family is unused, the forms only other languages have (Polish
+`item_few`, `item_many`) are removed with it.
 It lists every key it removes; without `--write` it only lists the keys that would be removed.
 `--dry-run` and `--write` cannot be combined.
 
@@ -359,6 +361,8 @@ referenced indirectly. All of these are detected:
 t("app.title"); // direct call (also i18n.t / $t / translate)
 <Trans i18nKey="banner.welcome" />; // JSX i18nKey prop
 t(online ? "status.online" : "status.offline"); // ternary branches
+t(["error.specific", "error.generic"]); // fallback keys
+t(($) => $.menu.title); // selector function
 
 const priorityKey = { low: "priority.low", high: "priority.high" };
 t(priorityKey[level]); // value from a lookup object
@@ -374,11 +378,20 @@ runtime:
 ```ts
 t("cart.item", { count }); // cart.item_one, cart.item_other, cart.item_zero, ... are used
 t("friend.greeting", { context }); // friend.greeting_male, friend.greeting_female, ... are used
-t("common:common.title"); // namespaced: common.title is used
+t("common:common.title"); // namespaced: common.title in the common namespace is used
+t("menu", { returnObjects: true }); // every key under menu is used
+t("steps.0"); // the steps array is used
 
 const { t } = useTranslation("translation", { keyPrefix: "settings" });
 t("title"); // keyPrefix: settings.title is used (also getFixedT(lng, ns, "settings"))
 ```
+
+Translations can use other keys through i18next nesting, as in `"title": "$t(brand) app"`.
+A key referenced that way from any locale file is used too.
+
+A namespaced reference only counts for its own namespace: with `public/locales/en/account.json`
+and `public/locales/en/home.json`, `t("account:title")` keeps `title` in `account.json` but
+not in `home.json`. A reference without a namespace counts for every namespace.
 
 In a file that sets a `keyPrefix`, every key is counted both with and without the prefix,
 since another `t` in the same file may not use it. A `keyPrefix` built at runtime cannot be
@@ -394,6 +407,9 @@ t("errors." + code); // every key under errors. is used
 
 A key computed entirely at runtime (`t(keyFromServer)`) leaves no trace in the source, so it
 is reported as unused. Add such keys to `ignoreKeys`.
+
+If the `src` globs match no file at all, every key would look unused. `unused` and
+`health` then print a warning, and `remove-unused` stops without removing anything.
 
 ## Contributing
 

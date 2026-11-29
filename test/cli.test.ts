@@ -585,6 +585,109 @@ describe("cli output for CI", () => {
   });
 });
 
+describe("cli remove-unused --write", () => {
+  async function createProject(files: Record<string, string>, config: object = {}): Promise<string> {
+    const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
+    const all = {
+      "locale-keysmith.config.json": JSON.stringify({ roots: ["locales", "src"], ...config }),
+      ...files
+    };
+
+    for (const [path, contents] of Object.entries(all)) {
+      await mkdir(dirname(join(project, path)), { recursive: true });
+      await writeFile(join(project, path), contents);
+    }
+
+    return project;
+  }
+
+  async function readJson(path: string): Promise<unknown> {
+    return JSON.parse(await readFile(path, "utf8"));
+  }
+
+  it("keeps keys that i18next reads without naming them directly", async () => {
+    const english = {
+      brand: "Acme",
+      cancel: "Cancel",
+      done: "Done",
+      menu: { about: "About", home: "Home" },
+      old: "Old",
+      save: "Save",
+      steps: ["One", "Two"],
+      title: "$t(brand) app"
+    };
+    const project = await createProject({
+      "locales/en.json": JSON.stringify(english),
+      "src/app.ts": [
+        't("title");',
+        't("menu", { returnObjects: true });',
+        't("steps.0");',
+        "t($ => $.done);",
+        't(isNew ? "save" : "cancel");'
+      ].join("\n")
+    });
+
+    const output = await cli(project, ["remove-unused", "--write"]);
+    const { old, ...kept } = english;
+
+    expect(old).toBe("Old");
+    expect(output).toContain("removed 1 unused keys");
+    expect(await readJson(join(project, "locales", "en.json"))).toEqual(kept);
+  });
+
+  it("does not let a namespaced reference keep a key in another namespace", async () => {
+    const project = await createProject({
+      "locales/en/account.json": '{ "title": "Account" }',
+      "locales/en/home.json": '{ "title": "Home" }',
+      "src/app.ts": 't("account:title");'
+    });
+
+    await cli(project, ["remove-unused", "--write"]);
+
+    expect(await readJson(join(project, "locales", "en", "account.json"))).toEqual({ title: "Account" });
+    expect(await readJson(join(project, "locales", "en", "home.json"))).toEqual({});
+  });
+
+  it("removes the target's own plural forms, except ignored ones", async () => {
+    const project = await createProject(
+      {
+        "locales/en.json":
+          '{ "item_one": "{{count}} item", "item_other": "{{count}} items", "kept": "Kept" }',
+        "locales/pl.json":
+          '{ "item_few": "a", "item_many": "b", "item_one": "c", "item_other": "d", "kept": "Zostaje" }',
+        "src/app.ts": 't("kept");'
+      },
+      { ignoreKeys: ["item_many"] }
+    );
+
+    await cli(project, ["remove-unused", "--write"]);
+
+    expect(await readJson(join(project, "locales", "en.json"))).toEqual({ kept: "Kept" });
+    expect(await readJson(join(project, "locales", "pl.json"))).toEqual({ item_many: "b", kept: "Zostaje" });
+  });
+
+  it("refuses to remove anything when no source file matches", async () => {
+    const project = await createProject(
+      { "locales/en.json": '{ "a": "A", "b": "B" }', "src/app.ts": 't("a"); t("b");' },
+      { src: ["scr/**/*.ts"] }
+    );
+    const before = await readTree(project);
+
+    for (const args of [[], ["--write"]]) {
+      const { stderr, code } = await runCli(project, "remove-unused", ...args);
+
+      expect(code).toBe(2);
+      expect(stderr).toContain("No source files match scr/**/*.ts");
+    }
+
+    const unused = await runCli(project, "unused");
+
+    expect(unused.code).toBe(1);
+    expect(unused.stderr).toContain("No source files match");
+    expect(await readTree(project)).toEqual(before);
+  });
+});
+
 describe("cli translate --write", () => {
   async function createProject(files: Record<string, string>, config: object = {}): Promise<string> {
     const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));

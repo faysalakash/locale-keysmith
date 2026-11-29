@@ -47,6 +47,27 @@ export function expectedKeys(sourceKeys: string[], targetLocale: string): string
   return expected;
 }
 
+/**
+ * `keys` plus every plural form of the complete plural families among them, so removing
+ * English `item_one`/`item_other` also removes Polish `item_few` and `item_many`.
+ */
+export function withPluralForms(keys: string[]): string[] {
+  const available = new Set(keys);
+  const result = new Set(keys);
+
+  for (const key of keys) {
+    const plural = parsePluralKey(key, available);
+
+    if (plural) {
+      for (const category of pluralCategories) {
+        result.add(`${plural.stem}${category}`);
+      }
+    }
+  }
+
+  return [...result];
+}
+
 /** Expected keys the target lacks. Ignore patterns apply to the target's own plural forms too. */
 export function missingKeys(sourceKeys: string[], target: LocaleFile, ignoreKeys: string[] = []): string[] {
   const present = new Set(flattenKeys(target.data));
