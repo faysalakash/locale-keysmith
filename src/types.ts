@@ -11,6 +11,8 @@ export interface LocaleFile {
   data: LocaleObject;
   /** File contents as last read or written; used to keep indentation and YAML comments on write. */
   original?: string;
+  /** Keys repeated within one JSON object when read; the parser keeps only the last of them. */
+  duplicateMembers?: string[];
 }
 
 export interface LocaleLintConfig {

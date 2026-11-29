@@ -31,7 +31,19 @@ export function sortObjectKeys<T extends LocaleValue>(value: T): T {
  * twice but i18next sees one key, so it is listed once (`duplicateKeys` reports it).
  */
 export function flattenKeys(value: LocaleObject, prefix = ""): string[] {
-  return [...new Set(keyPaths(value, prefix))];
+  return [...new Set(leafEntries(value, prefix).map(([path]) => path))];
+}
+
+/**
+ * Every value that is not a nested object, with its key path, in file order. A key written
+ * twice (`"a.b"` and `a` → `b`) appears twice; arrays and empty objects are not entered.
+ */
+export function leafEntries(value: LocaleObject, prefix = ""): Array<[string, LocaleValue]> {
+  return Object.entries(value).flatMap(([key, child]): Array<[string, LocaleValue]> => {
+    const path = prefix ? `${prefix}.${key}` : key;
+
+    return isPlainObject(child) ? leafEntries(child, path) : [[path, child]];
+  });
 }
 
 export function filterIgnoredKeys(keys: string[], ignorePatterns: string[]): string[] {
@@ -167,18 +179,6 @@ function findKeyChain(value: LocaleObject, segments: string[]): string[] | undef
   }
 
   return undefined;
-}
-
-function keyPaths(value: LocaleObject, prefix: string): string[] {
-  return Object.entries(value).flatMap(([key, child]) => {
-    const path = prefix ? `${prefix}.${key}` : key;
-
-    if (isPlainObject(child)) {
-      return keyPaths(child, path);
-    }
-
-    return [path];
-  });
 }
 
 /**

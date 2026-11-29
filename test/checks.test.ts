@@ -100,6 +100,12 @@ describe("duplicateKeys", () => {
     expect(duplicateKeys(file)).toEqual(["a.b", "d.e.f"]);
   });
 
+  it("includes keys repeated in one JSON object, which never reach data", () => {
+    const file = { ...localeFile("en", { a: "second" }), duplicateMembers: ["a"] };
+
+    expect(duplicateKeys(file)).toEqual(["a"]);
+  });
+
   it("reports nothing when every key is written once", () => {
     expect(duplicateKeys(localeFile("en", { "a.b": "x", a: { c: "y" } }))).toEqual([]);
   });
@@ -124,6 +130,21 @@ describe("typeMismatches", () => {
       { key: "title", source: "string", target: "object" },
       { key: "menu", source: "object", target: "string" },
       { key: "count", source: "number", target: "string" }
+    ]);
+  });
+});
+
+describe("typeMismatches across key layouts", () => {
+  it("compares a dotted key with the same key nested", () => {
+    expect(typeMismatches({ "a.b": "x" }, { a: { b: 1 } })).toEqual([
+      { key: "a.b", source: "string", target: "number" }
+    ]);
+    expect(typeMismatches({ a: { b: "x" } }, { "a.b": "y" })).toEqual([]);
+  });
+
+  it("reports nested source keys once where the target holds a single value", () => {
+    expect(typeMismatches({ menu: { open: "Open", close: "Close" } }, { menu: "Menu" })).toEqual([
+      { key: "menu", source: "object", target: "string" }
     ]);
   });
 });

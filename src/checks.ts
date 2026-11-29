@@ -1,15 +1,100 @@
-import { filterIgnoredKeys, flattenKeys } from "@/keys";
+import { filterIgnoredKeys, flattenKeys, getValueByPath, isSorted, leafEntries } from "@/keys";
+import { parseLocalePath } from "@/locale-path";
 import type { LocaleFile, LocaleObject, LocaleValue } from "@/types";
+import { isKeyUsed, usageInNamespace } from "@/usage";
+import type { KeyUsage } from "@/usage";
 
 // i18next plural keys: `item_one`, `item_other`, and ordinals like `place_ordinal_two`.
 const pluralKey = /^(.+?)_(ordinal_)?(zero|one|two|few|many|other)$/;
 const pluralCategories = ["zero", "one", "two", "few", "many", "other"];
+
+// Plural categories per locale and cardinal/ordinal type; Intl.PluralRules is slow to build.
+const categoryCache = new Map<string, Set<string>>();
 
 export interface TypeMismatch {
   key: string;
   /** Value kind in the source file: string, number, boolean, null, array or object. */
   source: string;
   target: string;
+}
+
+export type HealthIssueType =
+  "unsorted" | "duplicate" | "missing" | "extra" | "empty" | "type-mismatch" | "unused";
+
+export interface HealthIssue {
+  type: HealthIssueType;
+  file: LocaleFile;
+  key?: string;
+  /** For type mismatches: what the key holds in the source and in this file. */
+  kinds?: { source: string; target: string };
+}
+
+/** Every issue `health` reports for groups of a source file and its translations. */
+export function healthIssues(
+  groups: Array<{ source: LocaleFile; targets: LocaleFile[] }>,
+  ignoreKeys: string[],
+  usage: KeyUsage
+): HealthIssue[] {
+  const issues: HealthIssue[] = [];
+  const keep = (keys: string[]): string[] => filterIgnoredKeys(keys, ignoreKeys);
+
+  for (const file of groups.flatMap((group) => [group.source, ...group.targets])) {
+    if (!isSorted(file.data)) {
+      issues.push({ type: "unsorted", file });
+    }
+
+    for (const key of keep(duplicateKeys(file))) {
+      issues.push({ type: "duplicate", file, key });
+    }
+  }
+
+  for (const { source, targets } of groups) {
+    const sourceKeys = keep(flattenKeys(source.data));
+
+    for (const key of keep(emptyValueKeys(source))) {
+      issues.push({ type: "empty", file: source, key });
+    }
+
+    for (const file of targets) {
+      const mismatches = typeMismatches(source.data, file.data).filter(
+        (mismatch) => keep([mismatch.key]).length > 0
+      );
+      // A key with the wrong shape would also show up as missing/extra keys below it; report it once.
+      const underMismatch = (key: string): boolean =>
+        mismatches.some((mismatch) => key === mismatch.key || key.startsWith(`${mismatch.key}.`));
+      const expected = expectedKeys(sourceKeys, file.locale);
+      const present = flattenKeys(file.data);
+
+      for (const mismatch of mismatches) {
+        issues.push({ type: "type-mismatch", file, key: mismatch.key, kinds: mismatch });
+      }
+
+      for (const key of missingFrom(expected, present, ignoreKeys).filter((key) => !underMismatch(key))) {
+        issues.push({ type: "missing", file, key });
+      }
+
+      for (const key of keep(extraIn(present, expected, sourceKeys)).filter((key) => !underMismatch(key))) {
+        issues.push({ type: "extra", file, key });
+      }
+
+      for (const key of keep(emptyValueKeys(file))) {
+        issues.push({ type: "empty", file, key });
+      }
+    }
+
+    for (const key of unusedKeys(source, ignoreKeys, usage)) {
+      issues.push({ type: "unused", file: source, key });
+    }
+  }
+
+  return issues;
+}
+
+/** Source keys no code or translation reads, judged within the file's own namespace. */
+export function unusedKeys(source: LocaleFile, ignoreKeys: string[], usage: KeyUsage): string[] {
+  const scoped = usageInNamespace(usage, parseLocalePath(source.path)?.namespace);
+
+  return filterIgnoredKeys(flattenKeys(source.data), ignoreKeys).filter((key) => !isKeyUsed(key, scoped));
 }
 
 /**
@@ -70,19 +155,25 @@ export function withPluralForms(keys: string[]): string[] {
 
 /** Expected keys the target lacks. Ignore patterns apply to the target's own plural forms too. */
 export function missingKeys(sourceKeys: string[], target: LocaleFile, ignoreKeys: string[] = []): string[] {
-  const present = new Set(flattenKeys(target.data));
-
-  return filterIgnoredKeys(expectedKeys(sourceKeys, target.locale), ignoreKeys).filter(
-    (key) => !present.has(key)
-  );
+  return missingFrom(expectedKeys(sourceKeys, target.locale), flattenKeys(target.data), ignoreKeys);
 }
 
 /** Keys in the target that the source does not have (allowing for the target's plural forms). */
 export function extraKeys(sourceKeys: string[], target: LocaleFile): string[] {
-  const expected = new Set(expectedKeys(sourceKeys, target.locale));
+  return extraIn(flattenKeys(target.data), expectedKeys(sourceKeys, target.locale), sourceKeys);
+}
+
+function missingFrom(expected: string[], present: string[], ignoreKeys: string[]): string[] {
+  const has = new Set(present);
+
+  return filterIgnoredKeys(expected, ignoreKeys).filter((key) => !has.has(key));
+}
+
+function extraIn(present: string[], expectedKeys: string[], sourceKeys: string[]): string[] {
+  const expected = new Set(expectedKeys);
   const available = new Set(sourceKeys);
 
-  return flattenKeys(target.data).filter((key) => {
+  return present.filter((key) => {
     if (expected.has(key)) {
       return false;
     }
@@ -96,11 +187,12 @@ export function extraKeys(sourceKeys: string[], target: LocaleFile): string[] {
 
 /**
  * Keys written more than once in a file. `{ "a.b": "x", "a": { "b": "y" } }` defines `a.b`
- * twice, and i18next only ever reads one of the two values.
+ * twice, and i18next only ever reads one of the two values. A key repeated in one JSON object
+ * never reaches `data` (the parser keeps the last), so it comes from `duplicateMembers`.
  */
 export function duplicateKeys(file: LocaleFile): string[] {
   const seen = new Set<string>();
-  const duplicates = new Set<string>();
+  const duplicates = new Set<string>(file.duplicateMembers);
 
   for (const [key] of leafEntries(file.data)) {
     (seen.has(key) ? duplicates : seen).add(key);
@@ -116,26 +208,43 @@ export function emptyValueKeys(file: LocaleFile): string[] {
     .map(([key]) => key);
 }
 
-/** Keys that hold a different kind of value in the target than in the source. */
-export function typeMismatches(source: LocaleObject, target: LocaleObject, prefix = ""): TypeMismatch[] {
-  return Object.entries(source).flatMap(([key, sourceValue]): TypeMismatch[] => {
-    if (!Object.hasOwn(target, key)) {
-      return [];
+/**
+ * Keys that hold a different kind of value in the target than in the source. Keys are compared
+ * as i18next reads them, so `{ "a.b": "x" }` and `{ "a": { "b": 1 } }` are the same key.
+ */
+export function typeMismatches(source: LocaleObject, target: LocaleObject): TypeMismatch[] {
+  const found = new Map<string, TypeMismatch>();
+
+  for (const [key, sourceValue] of leafEntries(source)) {
+    const targetValue = getValueByPath(target, key);
+
+    if (targetValue !== undefined) {
+      if (kindOf(sourceValue) !== kindOf(targetValue)) {
+        found.set(key, { key, source: kindOf(sourceValue), target: kindOf(targetValue) });
+      }
+
+      continue;
     }
 
-    const path = prefix ? `${prefix}.${key}` : key;
-    const targetValue = target[key];
-    const sourceKind = kindOf(sourceValue);
-    const targetKind = kindOf(targetValue);
+    // Nested keys in the source where the target holds a single value.
+    const segments = key.split(".");
 
-    if (sourceKind !== targetKind) {
-      return [{ key: path, source: sourceKind, target: targetKind }];
+    for (let size = 1; size < segments.length; size += 1) {
+      const path = segments.slice(0, size).join(".");
+      const above = getValueByPath(target, path);
+
+      if (
+        above !== undefined &&
+        kindOf(above) !== "object" &&
+        kindOf(getValueByPath(source, path)) === "object"
+      ) {
+        found.set(path, { key: path, source: "object", target: kindOf(above) });
+        break;
+      }
     }
+  }
 
-    return sourceKind === "object"
-      ? typeMismatches(sourceValue as LocaleObject, targetValue as LocaleObject, path)
-      : [];
-  });
+  return [...found.values()];
 }
 
 /**
@@ -165,27 +274,27 @@ function parsePluralKey(key: string, available: Set<string>): { stem: string; or
 function categoriesFor(locale: string, ordinal: boolean): Set<string> {
   const tag = locale.replaceAll("_", "-");
   const type = ordinal ? "ordinal" : "cardinal";
+  const cacheKey = `${tag} ${type}`;
+  let categories = categoryCache.get(cacheKey);
 
-  try {
-    if (Intl.PluralRules.supportedLocalesOf(tag).length > 0) {
-      return new Set(new Intl.PluralRules(tag, { type }).resolvedOptions().pluralCategories);
+  if (!categories) {
+    categories = new Set(pluralCategories);
+
+    try {
+      if (Intl.PluralRules.supportedLocalesOf(tag).length > 0) {
+        categories = new Set(new Intl.PluralRules(tag, { type }).resolvedOptions().pluralCategories);
+      }
+    } catch {
+      // Not a valid tag: keep every form.
     }
-  } catch {
-    // Not a valid tag: fall through and keep every form.
+
+    categoryCache.set(cacheKey, categories);
   }
 
-  return new Set(pluralCategories);
+  return categories;
 }
 
-function leafEntries(value: LocaleObject, prefix = ""): Array<[string, LocaleValue]> {
-  return Object.entries(value).flatMap(([key, child]): Array<[string, LocaleValue]> => {
-    const path = prefix ? `${prefix}.${key}` : key;
-
-    return kindOf(child) === "object" ? leafEntries(child as LocaleObject, path) : [[path, child]];
-  });
-}
-
-function kindOf(value: LocaleValue): string {
+function kindOf(value: LocaleValue | undefined): string {
   if (value === null) {
     return "null";
   }
