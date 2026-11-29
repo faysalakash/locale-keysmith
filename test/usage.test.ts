@@ -2,7 +2,15 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { collectKeyUsage, collectUsedKeys, findKeyUsage, findUsedKeys, isKeyUsed } from "@/usage";
+import {
+  collectCatalogUsage,
+  collectKeyUsage,
+  collectUsedKeys,
+  findKeyUsage,
+  findUsedKeys,
+  isKeyUsed,
+  usageInNamespace
+} from "@/usage";
 
 describe("collectUsedKeys", () => {
   it("detects keys passed directly to translation calls and aliases", () => {
@@ -98,12 +106,34 @@ describe("collectKeyUsage", () => {
     expect(collectKeyUsage("<p>Don't</p> {t('nav.home')}").keys.has("nav.home")).toBe(true);
   });
 
-  it("records namespaced keys with and without the namespace", () => {
+  it("keeps the namespace of a namespaced key", () => {
     const { keys } = collectKeyUsage(`t("common:common.title"); t("common:save");`);
 
-    expect(keys.has("common.title")).toBe(true);
-    expect(keys.has("common:common.title")).toBe(true);
-    expect(keys.has("save")).toBe(true);
+    expect([...keys].sort()).toEqual(["common:common.title", "common:save"]);
+  });
+
+  it("detects every key in the first argument of a call", () => {
+    const { keys } = collectKeyUsage(
+      't(done ? "save" : "cancel", { defaultValue: "Not a key" }); t(["specific", "fallback"]); t(isNew && "fresh");'
+    );
+
+    expect([...keys].sort()).toEqual(["cancel", "fallback", "fresh", "save", "specific"]);
+  });
+
+  it("detects selector functions", () => {
+    const { keys } = collectKeyUsage(
+      "t($ => $.done); t(($) => $.menu.title); i18n.t(r => r['a-b'].c, { count }); t(s => $.other);"
+    );
+
+    expect([...keys]).toEqual(expect.arrayContaining(["a-b.c", "done", "menu.title"]));
+    expect([...keys].some((key) => key.includes("other"))).toBe(false);
+  });
+
+  it("records the array read by an index key", () => {
+    const { keys } = collectKeyUsage('t("steps.0"); t("faq.2.answer");');
+
+    expect(keys.has("steps")).toBe(true);
+    expect(keys.has("faq")).toBe(true);
   });
 
   it("applies a useTranslation keyPrefix to the keys in the file", () => {
@@ -115,7 +145,7 @@ describe("collectKeyUsage", () => {
     const { keys, prefixes } = collectKeyUsage(source);
 
     expect(keys.has("settings.title")).toBe(true);
-    expect(keys.has("settings.save")).toBe(true);
+    expect(keys.has("common:settings.save")).toBe(true);
     expect(keys.has("settings.profile.name")).toBe(true);
     expect(prefixes.has("settings.tabs.")).toBe(true);
     // The unprefixed forms are kept too: another t in the same file may not use the prefix.
@@ -168,10 +198,43 @@ describe("isKeyUsed", () => {
     expect(isKeyUsed("theme.nested.light", usage)).toBe(true);
   });
 
+  it("treats every key under an object read whole as used", () => {
+    const whole = collectKeyUsage('t("menu", { returnObjects: true });');
+
+    expect(isKeyUsed("menu.items.home", whole)).toBe(true);
+    expect(isKeyUsed("menus.home", whole)).toBe(false);
+  });
+
   it("does not match unrelated keys", () => {
     expect(isKeyUsed("cart.total", usage)).toBe(false);
     expect(isKeyUsed("cart.itemized", usage)).toBe(false);
     expect(isKeyUsed("themes.dark", usage)).toBe(false);
+  });
+});
+
+describe("collectCatalogUsage", () => {
+  it("records keys nested into translations with $t()", () => {
+    const { keys } = collectCatalogUsage({
+      title: "$t(brand) app",
+      items: ["$t(common:menu.home)", { label: '$t("cart.item", { "count": {{count}} })' }]
+    });
+
+    expect([...keys].sort()).toEqual(["brand", "cart.item", "common:menu.home"]);
+  });
+});
+
+describe("usageInNamespace", () => {
+  const usage = collectKeyUsage('t("account:title"); t("shared"); t(`account:tabs.${tab}`);');
+
+  it("applies a namespaced reference only to its own namespace", () => {
+    expect(isKeyUsed("title", usageInNamespace(usage, "account"))).toBe(true);
+    expect(isKeyUsed("tabs.profile", usageInNamespace(usage, "account"))).toBe(true);
+    expect(isKeyUsed("title", usageInNamespace(usage, "home"))).toBe(false);
+    expect(isKeyUsed("shared", usageInNamespace(usage, "home"))).toBe(true);
+  });
+
+  it("applies every reference when the files have no namespace", () => {
+    expect(isKeyUsed("title", usageInNamespace(usage))).toBe(true);
   });
 });
 
@@ -196,5 +259,6 @@ describe("findUsedKeys", () => {
     const usage = await findKeyUsage(root);
 
     expect(usage.prefixes.has("theme.")).toBe(true);
+    expect(usage.files).toBe(1);
   });
 });

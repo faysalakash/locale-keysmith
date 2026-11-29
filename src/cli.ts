@@ -4,7 +4,14 @@ import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import chalk from "chalk";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
-import { duplicateKeys, emptyValueKeys, extraKeys, missingKeys, typeMismatches } from "@/checks";
+import {
+  duplicateKeys,
+  emptyValueKeys,
+  extraKeys,
+  missingKeys,
+  typeMismatches,
+  withPluralForms
+} from "@/checks";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
 import { detectConfig } from "@/init";
 import {
@@ -22,7 +29,7 @@ import type { LocaleGroup } from "@/scanner";
 import { planTranslation, translateMissingKeys } from "@/translate";
 import type { TranslationResult } from "@/translate";
 import type { LocaleFile, LocaleLintConfig } from "@/types";
-import { findKeyUsage, isKeyUsed } from "@/usage";
+import { collectCatalogUsage, findKeyUsage, isKeyUsed, usageInNamespace } from "@/usage";
 import type { KeyUsage } from "@/usage";
 
 // 1 = the check found issues (missing/unused keys, unhealthy files); 2 = the command itself
@@ -186,7 +193,7 @@ program
   .action(async (options: { json?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(config.sourceLocale);
-    const usage = await findKeyUsage();
+    const usage = await loadUsage(groups, config);
     const results = groups.map(({ source }) => ({
       source,
       unused: findUnusedKeys(source, config.ignoreKeys, usage)
@@ -231,7 +238,7 @@ program
   .action(async (options: { json?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(config.sourceLocale);
-    const issues = collectHealthIssues(groups, config, await findKeyUsage());
+    const issues = collectHealthIssues(groups, config, await loadUsage(groups, config));
 
     if (issues.length > 0) {
       process.exitCode = EXIT_ISSUES;
@@ -275,11 +282,13 @@ program
   .action(async (options: { dryRun?: boolean; write?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(config.sourceLocale);
-    const usage = await findKeyUsage();
+    const usage = await loadUsage(groups, config, { required: true });
     let total = 0;
 
     for (const group of groups) {
       const unused = findUnusedKeys(group.source, config.ignoreKeys, usage);
+      // English item_one/item_other unused means Polish item_few/item_many go too.
+      const removed = filterIgnoredKeys(withPluralForms(unused), config.ignoreKeys);
 
       if (unused.length === 0) {
         continue;
@@ -298,7 +307,7 @@ program
 
       // Only touch files that translate this source, never unrelated locale files.
       for (const file of [group.source, ...group.targets]) {
-        for (const key of unused) {
+        for (const key of removed) {
           // A key written twice (`"a.b"` and `a` → `b`) is removed in both places.
           while (getValueByPath(file.data, key) !== undefined) {
             deleteValueByPath(file.data, key);
@@ -556,8 +565,35 @@ function formatIssue(issue: Issue, groups: LocaleGroup[]): string {
   }
 }
 
+/** Key usage in the source files and, through `$t()` nesting, in the locale files themselves. */
+async function loadUsage(
+  groups: SourcedGroup[],
+  config: LocaleLintConfig,
+  { required = false } = {}
+): Promise<KeyUsage> {
+  const usage = await findKeyUsage();
+
+  if (usage.files === 0) {
+    const message = `No source files match ${config.src.join(", ")}, so every key would look unused. Check "roots" or "src" in ${CONFIG_FILENAME}.`;
+
+    if (required) {
+      throw new Error(message);
+    }
+
+    console.warn(chalk.yellow(message));
+  }
+
+  for (const file of groups.flatMap((group) => [group.source, ...group.targets])) {
+    collectCatalogUsage(file.data, usage);
+  }
+
+  return usage;
+}
+
 function findUnusedKeys(source: LocaleFile, ignoreKeys: string[], usage: KeyUsage): string[] {
-  return filterIgnoredKeys(flattenKeys(source.data), ignoreKeys).filter((key) => !isKeyUsed(key, usage));
+  const scoped = usageInNamespace(usage, parseLocalePath(source.path)?.namespace);
+
+  return filterIgnoredKeys(flattenKeys(source.data), ignoreKeys).filter((key) => !isKeyUsed(key, scoped));
 }
 
 function createEmptyLocaleFile(source: LocaleFile, locale: string): LocaleFile {

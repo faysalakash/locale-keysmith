@@ -1,24 +1,43 @@
 import { readFileSync } from "node:fs";
 import { loadConfig } from "@/config";
 import { globFiles } from "@/glob";
+import type { LocaleValue } from "@/types";
 
 export interface KeyUsage {
-  /** Keys referenced literally, e.g. `t("app.title")` or a `"app.title"` constant. */
+  /**
+   * Keys referenced literally, e.g. `t("app.title")` or a `"app.title"` constant. A key with
+   * a namespace keeps it (`common:app.title`); see `usageInNamespace`.
+   */
   keys: Set<string>;
   /** Static prefixes of dynamically built keys, e.g. `theme.` from t(`theme.${mode}`). */
   prefixes: Set<string>;
+  /** How many source files were scanned. None usually means the `src` globs are wrong. */
+  files?: number;
 }
 
 // An optional i18next namespace (`common:`) followed by a dotted key path.
 const namespace = "(?:[A-Za-z0-9_-]+:)?";
 const segment = "[A-Za-z0-9_$-]+";
 
+// t("key"), i18n.t('key'), $t(`key`), translate("key"): the first argument is read by callKeys.
+const callStart = /(?<![\w$])(?:t|\$t|translate)\(/g;
+const MAX_ARGUMENT_LENGTH = 1000;
+
 // Literals may not contain quotes or newlines, so a stray apostrophe (`Don't`) cannot
 // open a fake string that swallows the code after it.
-const callPatterns = [
-  /(?<![\w$])(?:t|\$t|translate)\(\s*(["'`])([^"'`\n]+)\1/g, // t("key"), i18n.t('key'), $t(`key`), translate("key")
-  /\bi18nKey\s*=\s*\{?\s*(["'`])([^"'`\n]+)\1/g // <Trans i18nKey="key" />, i18nKey={"key"}
-];
+const i18nKeyPattern = /\bi18nKey\s*=\s*\{?\s*(["'`])([^"'`\n]+)\1/g; // <Trans i18nKey="key" />
+
+// i18next selectors: t($ => $.menu.title), t(($) => $["menu"].title).
+const selectorPattern = new RegExp(
+  String.raw`(?<![\w$])(?:t|\$t|translate)\(\s*\(?\s*([A-Za-z_$][\w$]*)\s*\)?\s*=>\s*\1((?:\s*\??\.\s*[A-Za-z_$][\w$]*|\s*\[\s*(?:"[^"\n]*"|'[^'\n]*'|\d+)\s*\])+)`,
+  "g"
+);
+const selectorSegment = /\.\s*([A-Za-z_$][\w$]*)|\[\s*(?:"([^"\n]*)"|'([^'\n]*)'|(\d+))\s*\]/g;
+
+// i18next nesting inside a translation: "$t(brand) app", "$t(common:brand, { ... })".
+const nestingPattern = /\$t\(\s*(["']?)([^"',()\s]+)\1/g;
+
+const namespaced = /^([A-Za-z0-9_-]+):(.+)$/;
 
 // Any quoted string shaped like a dotted key path, wherever it appears.
 const keyLiteralPattern = new RegExp(`(["'\`])(${namespace}${segment}(?:\\.${segment})+)\\1`, "g");
@@ -37,7 +56,7 @@ const prefixPatterns = [
 
 export async function findKeyUsage(cwd = process.cwd()): Promise<KeyUsage> {
   const files = await globFiles(loadConfig(cwd).src, cwd);
-  const usage: KeyUsage = { keys: new Set(), prefixes: new Set() };
+  const usage: KeyUsage = { keys: new Set(), prefixes: new Set(), files: files.length };
 
   for (const file of files) {
     collectKeyUsage(readFileSync(file, "utf8"), usage);
@@ -56,17 +75,21 @@ export function collectKeyUsage(
 ): KeyUsage {
   const keyPrefixes = literalMatches(content, keyPrefixPatterns);
   const record = (target: Set<string>, key: string): void => {
-    addWithoutNamespace(target, key);
+    addKey(target, key);
 
     // A keyPrefix is not tied to one particular t, so in a file that sets one, every key is
     // recorded both as written and with each prefix. Erring towards "used" keeps
     // remove-unused from deleting keys that are read through the prefixed t.
     for (const keyPrefix of keyPrefixes) {
-      addWithoutNamespace(target, withKeyPrefix(key, keyPrefix));
+      addKey(target, withKeyPrefix(key, keyPrefix));
     }
   };
 
-  for (const key of literalMatches(content, callPatterns)) {
+  for (const key of [
+    ...callKeys(content),
+    ...selectorKeys(content),
+    ...literalMatches(content, [i18nKeyPattern])
+  ]) {
     record(usage.keys, key);
   }
 
@@ -83,6 +106,50 @@ export function collectKeyUsage(
   return usage;
 }
 
+/** Records the keys that translations reference through i18next nesting, e.g. `$t(brand)`. */
+export function collectCatalogUsage(
+  value: LocaleValue,
+  usage: KeyUsage = { keys: new Set(), prefixes: new Set() }
+): KeyUsage {
+  if (typeof value === "string") {
+    for (const match of value.matchAll(nestingPattern)) {
+      addKey(usage.keys, match[2]);
+    }
+  } else if (value !== null && typeof value === "object") {
+    for (const child of Object.values(value)) {
+      collectCatalogUsage(child, usage);
+    }
+  }
+
+  return usage;
+}
+
+/**
+ * The usage that applies to the files of one namespace: keys referenced without a namespace,
+ * plus those referenced as `namespace:key`. `account:title` does not keep `title` in `home`.
+ * Without a namespace (`locales/en.json` layouts) every reference applies.
+ */
+export function usageInNamespace(usage: KeyUsage, namespace?: string): KeyUsage {
+  const scoped: KeyUsage = { keys: new Set(), prefixes: new Set(), files: usage.files };
+
+  for (const [from, to] of [
+    [usage.keys, scoped.keys],
+    [usage.prefixes, scoped.prefixes]
+  ]) {
+    for (const key of from) {
+      const match = namespaced.exec(key);
+
+      to.add(key);
+
+      if (match && (namespace === undefined || match[1] === namespace)) {
+        to.add(match[2]);
+      }
+    }
+  }
+
+  return scoped;
+}
+
 export function collectUsedKeys(content: string, used = new Set<string>()): Set<string> {
   collectKeyUsage(content, { keys: used, prefixes: new Set() });
 
@@ -92,8 +159,9 @@ export function collectUsedKeys(content: string, used = new Set<string>()): Set<
 /**
  * Whether a locale key is referenced, directly or the way i18next resolves it at runtime:
  * `t("cart.item", { count })` reads `cart.item_one` / `cart.item_other` (and `_zero`,
- * `_few`, ...), `{ context: "male" }` reads `cart.item_male`, and t(`theme.${mode}`) may
- * read any key under `theme.`.
+ * `_few`, ...), `{ context: "male" }` reads `cart.item_male`, t(`theme.${mode}`) may
+ * read any key under `theme.`, and `t("menu", { returnObjects: true })` reads every key
+ * under `menu`.
  */
 export function isKeyUsed(key: string, usage: KeyUsage): boolean {
   if (usage.keys.has(key)) {
@@ -102,6 +170,12 @@ export function isKeyUsed(key: string, usage: KeyUsage): boolean {
 
   for (const prefix of usage.prefixes) {
     if (key.startsWith(prefix)) {
+      return true;
+    }
+  }
+
+  for (let index = key.indexOf("."); index !== -1; index = key.indexOf(".", index + 1)) {
+    if (usage.keys.has(key.slice(0, index))) {
       return true;
     }
   }
@@ -115,6 +189,60 @@ export function isKeyUsed(key: string, usage: KeyUsage): boolean {
   }
 
   return false;
+}
+
+/**
+ * Every string literal in the first argument of each t() call, so the keys of
+ * `t(done ? "save" : "cancel")` and `t(["specific", "fallback"])` are all found.
+ */
+function callKeys(content: string): string[] {
+  const keys: string[] = [];
+
+  for (const match of content.matchAll(callStart)) {
+    const start = match.index + match[0].length;
+    const end = Math.min(content.length, start + MAX_ARGUMENT_LENGTH);
+    let depth = 0;
+
+    for (let index = start; index < end; index += 1) {
+      const char = content[index];
+
+      if (char === '"' || char === "'" || char === "`") {
+        const end = content.indexOf(char, index + 1);
+        const literal = end === -1 ? "" : content.slice(index + 1, end);
+
+        // An unterminated or multi-line "string" is a stray apostrophe, not a key.
+        if (end === -1 || literal.includes("\n")) {
+          break;
+        }
+
+        if (literal !== "" && !/["'`]|\$\{/.test(literal)) {
+          keys.push(literal);
+        }
+
+        index = end;
+      } else if ("([{".includes(char)) {
+        depth += 1;
+      } else if (")]}".includes(char)) {
+        if (depth === 0) {
+          break;
+        }
+
+        depth -= 1;
+      } else if (char === "," && depth === 0) {
+        break;
+      }
+    }
+  }
+
+  return keys;
+}
+
+function selectorKeys(content: string): string[] {
+  return [...content.matchAll(selectorPattern)].map((match) =>
+    [...match[2].matchAll(selectorSegment)]
+      .map((segment) => segment.slice(1).find((part) => part !== undefined))
+      .join(".")
+  );
 }
 
 /** The string literals captured by `patterns`, skipping template literals with `${}` in them. */
@@ -131,13 +259,13 @@ function withKeyPrefix(key: string, keyPrefix: string): string {
   return `${key.slice(0, separator + 1)}${keyPrefix}.${key.slice(separator + 1)}`;
 }
 
-// `common:app.title` refers to `app.title` in the `common` namespace; record both forms.
-function addWithoutNamespace(target: Set<string>, key: string): void {
+// `steps.0` reads an item of the `steps` array, which is a single key in the catalog.
+function addKey(target: Set<string>, key: string): void {
   target.add(key);
 
-  const separator = key.indexOf(":");
+  const arrayRead = /^(.+?)\.\d+(?:\.|$)/.exec(key);
 
-  if (separator !== -1) {
-    target.add(key.slice(separator + 1));
+  if (arrayRead) {
+    target.add(arrayRead[1]);
   }
 }
