@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getValueByPath } from "@/keys";
-import { maskPlaceholders, translateMissingKeys, unmaskPlaceholders } from "@/translate";
+import { maskPlaceholders, planTranslation, translateMissingKeys, unmaskPlaceholders } from "@/translate";
 import type { LocaleFile, LocaleObject } from "@/types";
 
 function localeFile(data: LocaleObject, locale = "de"): LocaleFile {
@@ -39,6 +39,48 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe("planTranslation", () => {
+  it("stores each key under the same object keys as the source", () => {
+    const plan = planTranslation({ cart: "Cart", "cart.title": "Title", nav: { "home.link": "Home" } }, {}, [
+      "cart",
+      "cart.title",
+      "nav.home.link"
+    ]);
+
+    expect(plan.entries.map((entry) => entry.chain)).toEqual([
+      ["cart"],
+      ["cart.title"],
+      ["nav", "home.link"]
+    ]);
+    expect(plan.conflicts).toEqual([]);
+  });
+
+  it("puts a plural form the source lacks next to its _other form", () => {
+    const plan = planTranslation({ cart: { "item.count_other": "{{count}} items" } }, {}, [
+      "cart.item.count_few"
+    ]);
+
+    expect(plan.entries).toEqual([
+      { key: "cart.item.count_few", chain: ["cart", "item.count_few"], text: "{{count}} items" }
+    ]);
+  });
+
+  it("reports keys the target cannot hold without replacing something", () => {
+    const plan = planTranslation(
+      { menu: "Menu", cart: { title: "Cart" }, list: { first: "First" } },
+      { menu: { open: "Öffnen" }, cart: "Wagen", list: ["a"] },
+      ["menu", "cart.title", "list.first"]
+    );
+
+    expect(plan.entries).toEqual([]);
+    expect(plan.conflicts).toEqual([
+      { key: "menu", reason: "the target already has nested keys at menu" },
+      { key: "cart.title", reason: "the target has text at cart" },
+      { key: "list.first", reason: "the target has a list at list" }
+    ]);
+  });
+});
+
 describe("translateMissingKeys", () => {
   it("throws when the API key is not set", async () => {
     vi.stubEnv("GOOGLE_TRANSLATE_API_KEY", "");
@@ -65,7 +107,7 @@ describe("translateMissingKeys", () => {
       keys: ["auth.login", "blank", "count", "does.not.exist"]
     });
 
-    expect(result).toEqual({ translated: 1, skipped: [] });
+    expect(result).toEqual({ translated: 1, skipped: [], conflicts: [] });
     expect(getValueByPath(target.data, "auth.login")).toBe("Anmelden");
   });
 
@@ -131,7 +173,7 @@ describe("translateMissingKeys", () => {
       keys: ["a"]
     });
 
-    expect(result).toEqual({ translated: 0, skipped: ["a"] });
+    expect(result).toEqual({ translated: 0, skipped: ["a"], conflicts: [] });
     expect(target.data).toEqual({});
   });
 
@@ -162,7 +204,7 @@ describe("translateMissingKeys", () => {
       keys: ["a"]
     });
 
-    expect(result).toEqual({ translated: 0, skipped: ["a"] });
+    expect(result).toEqual({ translated: 0, skipped: ["a"], conflicts: [] });
   });
 
   it("keeps the batches translated before a failed request in the target", async () => {

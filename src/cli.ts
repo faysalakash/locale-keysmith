@@ -15,11 +15,11 @@ import {
   isSorted,
   sortObjectKeys
 } from "@/keys";
-import { readLocaleFile, writeLocaleFile } from "@/parser";
+import { assertCreatable, readLocaleFile, writeLocaleFile } from "@/parser";
 import { isLocaleCode, localeFilePath, parseLocalePath } from "@/locale-path";
 import { groupLocaleFiles, loadLocaleFiles, scanTranslationFiles } from "@/scanner";
 import type { LocaleGroup } from "@/scanner";
-import { translateMissingKeys } from "@/translate";
+import { planTranslation, translateMissingKeys } from "@/translate";
 import type { TranslationResult } from "@/translate";
 import type { LocaleFile, LocaleLintConfig } from "@/types";
 import { findKeyUsage, isKeyUsed } from "@/usage";
@@ -148,7 +148,7 @@ program
     const results = groups.flatMap(({ source, targets }) => {
       const sourceKeys = filterIgnoredKeys(flattenKeys(source.data), config.ignoreKeys);
 
-      return targets.map((file) => ({ file, missing: missingKeys(sourceKeys, file) }));
+      return targets.map((file) => ({ file, missing: missingKeys(sourceKeys, file, config.ignoreKeys) }));
     });
 
     if (results.some((result) => result.missing.length > 0)) {
@@ -330,62 +330,71 @@ program
   .action(async (options: { to: string[]; from?: string; write?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(options.from ?? config.sourceLocale);
-    const targetLocales = options.to;
+    const jobs = groups.flatMap(({ source, targets }) =>
+      options.to
+        .filter((locale) => locale !== source.locale)
+        .map((locale) => ({
+          source,
+          locale,
+          target: targets.find((file) => file.locale === locale) ?? createEmptyLocaleFile(source, locale)
+        }))
+    );
 
-    for (const { source, targets } of groups) {
+    // Every destination is checked before the first request, so a bad one costs nothing.
+    for (const { target } of jobs) {
+      if (target.original === undefined) {
+        assertCreatable(target.path, { root: process.cwd() });
+      }
+    }
+
+    for (const { source, locale, target } of jobs) {
+      const name = label(target, groups);
       const sourceKeys = filterIgnoredKeys(flattenKeys(source.data), config.ignoreKeys);
+      const missing = missingKeys(sourceKeys, target, config.ignoreKeys);
+      const plan = planTranslation(source.data, target.data, missing);
 
-      for (const locale of targetLocales) {
-        if (locale === source.locale) {
-          continue;
+      for (const { key, reason } of plan.conflicts) {
+        console.warn(chalk.yellow(`${name}: skipped ${key} (${reason})`));
+      }
+
+      if (missing.length === 0) {
+        console.log(chalk.green(`${name}: no missing keys`));
+        continue;
+      }
+
+      if (!options.write) {
+        console.log(`${name}: would translate ${plan.entries.length} keys`);
+        continue;
+      }
+
+      const keys = plan.entries.map((entry) => entry.key);
+
+      // Saves whatever has been translated so far; also runs when a request fails midway,
+      // so a rerun only has to translate the remaining keys.
+      const save = (): number => {
+        const translated = keys.filter((key) => getValueByPath(target.data, key) !== undefined).length;
+
+        if (translated > 0) {
+          target.data = sortObjectKeys(target.data);
+          saveFile(target);
         }
 
-        const target =
-          targets.find((file) => file.locale === locale) ?? createEmptyLocaleFile(source, locale);
-        const name = label(target, groups);
-        const missing = missingKeys(sourceKeys, target);
+        return translated;
+      };
 
-        if (missing.length === 0) {
-          console.log(chalk.green(`${name}: no missing keys`));
-          continue;
-        }
+      let result: TranslationResult;
 
-        if (!options.write) {
-          console.log(`${name}: would translate ${missing.length} keys`);
-          continue;
-        }
+      try {
+        result = await translateMissingKeys({ source, target, targetLanguage: locale, keys });
+      } catch (error) {
+        console.log(`${name}: saved ${save()} translated keys before the error`);
+        throw error;
+      }
 
-        // Saves whatever has been translated so far; also runs when a request fails midway,
-        // so a rerun only has to translate the remaining keys.
-        const save = (): number => {
-          const present = new Set(flattenKeys(target.data));
-          const translated = missing.filter((key) => present.has(key)).length;
+      console.log(`${name}: translated ${save()} keys`);
 
-          if (translated > 0) {
-            target.data = sortObjectKeys(target.data);
-            saveFile(target);
-          }
-
-          return translated;
-        };
-
-        let result: TranslationResult;
-
-        try {
-          result = await translateMissingKeys({ source, target, targetLanguage: locale, keys: missing });
-        } catch (error) {
-          console.log(`${name}: saved ${save()} translated keys before the error`);
-          throw error;
-        }
-
-        save();
-        console.log(`${name}: translated ${result.translated} keys`);
-
-        for (const key of result.skipped) {
-          console.warn(
-            chalk.yellow(`${name}: skipped ${key} (the translation did not keep its placeholders)`)
-          );
-        }
+      for (const key of result.skipped) {
+        console.warn(chalk.yellow(`${name}: skipped ${key} (the translation did not keep its placeholders)`));
       }
     }
   });
@@ -507,7 +516,9 @@ function collectHealthIssues(groups: SourcedGroup[], config: LocaleLintConfig, u
         issues.push({ type: "type-mismatch", file, key: mismatch.key, kinds: mismatch });
       }
 
-      for (const key of missingKeys(sourceKeys, file).filter((key) => !underMismatch(key))) {
+      for (const key of missingKeys(sourceKeys, file, config.ignoreKeys).filter(
+        (key) => !underMismatch(key)
+      )) {
         issues.push({ type: "missing", file, key });
       }
 

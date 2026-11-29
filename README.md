@@ -197,7 +197,7 @@ npx locale-keysmith translate --from en --to de,fr --write
 
 Translates the source locale's missing keys into each target locale using the Google
 Translate API. A target locale that has no file yet is created next to the source file. Keys
-matching `ignoreKeys` are not translated.
+matching `ignoreKeys` are not translated, including plural forms such as `*_few`.
 
 | Option            | Default                 | Description                                     |
 | ----------------- | ----------------------- | ----------------------------------------------- |
@@ -214,6 +214,11 @@ never in the URL.
   with a warning rather than written broken. (The text inside an ICU message is kept as is.)
 - **Progress is saved.** If a request fails midway, the keys translated so far are written
   before the error is reported, so rerunning only translates what is left.
+- **Existing translations are never replaced.** A key is written with the same layout as in
+  the source (a dotted `"cart.title"` key stays dotted). When the target already holds
+  something else in its place, such as text where the source has nested keys, the key is
+  skipped with a warning. If a target file exists but is not among the scanned locale files,
+  the command stops before sending anything.
 - Keys are sent in batches of up to 100 strings per request.
 
 #### Getting an API key

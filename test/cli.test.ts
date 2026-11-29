@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
 
@@ -12,6 +12,12 @@ const cliPath = join(repoRoot, "src", "cli.ts");
 const tsconfigPath = join(repoRoot, "tsconfig.json");
 const fixturesPath = join(repoRoot, "test", "fixtures");
 const tsxPath = join(repoRoot, "node_modules", ".bin", "tsx");
+
+// Runs translate --write offline: the CLI's fetch answers with "<target>: <text>".
+const fakeProvider = {
+  GOOGLE_TRANSLATE_API_KEY: "test-key",
+  NODE_OPTIONS: `--import=${pathToFileURL(join(repoRoot, "test", "support", "fake-translate.mjs")).href}`
+};
 
 async function createProjectCopy(fixture = "basic-project"): Promise<string> {
   const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
@@ -27,11 +33,15 @@ interface CliResult {
 }
 
 async function runCli(cwd: string, ...args: string[]): Promise<CliResult> {
+  return runCliWithEnv(cwd, {}, ...args);
+}
+
+async function runCliWithEnv(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): Promise<CliResult> {
   try {
     // tsx resolves tsconfig `paths` relative to cwd, so point it at the repo tsconfig.
     const result = await execFileAsync(tsxPath, [cliPath, ...args], {
       cwd,
-      env: { ...process.env, TSX_TSCONFIG_PATH: tsconfigPath }
+      env: { ...process.env, TSX_TSCONFIG_PATH: tsconfigPath, ...env }
     });
 
     return { stdout: result.stdout, stderr: result.stderr, code: 0 };
@@ -572,6 +582,150 @@ describe("cli output for CI", () => {
 
     expect(code).toBe(2);
     expect(stderr).toContain('"roots" must be an array of strings');
+  });
+});
+
+describe("cli translate --write", () => {
+  async function createProject(files: Record<string, string>, config: object = {}): Promise<string> {
+    const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
+    const all = {
+      "locale-keysmith.config.json": JSON.stringify({ roots: ["locales"], ...config }),
+      ...files
+    };
+
+    for (const [path, contents] of Object.entries(all)) {
+      await mkdir(dirname(join(project, path)), { recursive: true });
+      await writeFile(join(project, path), contents);
+    }
+
+    return project;
+  }
+
+  async function readJson(path: string): Promise<unknown> {
+    return JSON.parse(await readFile(path, "utf8"));
+  }
+
+  it("writes translations through the provider", async () => {
+    const project = await createProject({ "locales/en.json": '{ "a": { "b": "Hello" } }' });
+    const { stdout, code } = await runCliWithEnv(project, fakeProvider, "translate", "--to", "de", "--write");
+
+    expect(code).toBe(0);
+    expect(stdout).toContain("de: translated 1 keys");
+    expect(await readJson(join(project, "locales", "de.json"))).toEqual({ a: { b: "de: Hello" } });
+  });
+
+  it("refuses to replace an existing target that the globs exclude", async () => {
+    const german = '{\n  "a": "Hallo von Hand",\n  "onlyGerman": "Nur hier"\n}\n';
+    const log = join(tmpdir(), `locale-keysmith-requests-${process.pid}-excluded.log`);
+    const project = await createProject(
+      { "locales/en.json": '{ "a": "Hello", "b": "World" }', "locales/de.json": german },
+      { translationFiles: ["locales/en.json"] }
+    );
+
+    for (const args of [[], ["--write"]]) {
+      const { stderr, code } = await runCliWithEnv(
+        project,
+        { ...fakeProvider, FAKE_TRANSLATE_LOG: log },
+        "translate",
+        "--to",
+        "de",
+        ...args
+      );
+
+      expect(code).toBe(2);
+      expect(stderr).toContain("already exists but is not one of the scanned locale files");
+    }
+
+    expect(await readFile(join(project, "locales", "de.json"), "utf8")).toBe(german);
+    await expect(readFile(log, "utf8")).rejects.toThrow();
+  });
+
+  it("reports keys whose shape differs in the target instead of replacing them", async () => {
+    const german = '{\n  "cart": "Wagen",\n  "menu": {\n    "open": "Öffnen"\n  }\n}\n';
+    const project = await createProject({
+      "locales/en.json": '{ "cart": { "title": "Cart" }, "menu": "Menu", "other": "Other" }',
+      "locales/de.json": german
+    });
+
+    const preview = await runCli(project, "translate", "--to", "de");
+    const { stdout, stderr, code } = await runCliWithEnv(
+      project,
+      fakeProvider,
+      "translate",
+      "--to",
+      "de",
+      "--write"
+    );
+
+    expect(preview.stdout).toContain("de: would translate 1 keys");
+    expect(code).toBe(0);
+    expect(stderr).toContain("skipped cart.title (the target has text at cart)");
+    expect(stderr).toContain("skipped menu (the target already has nested keys at menu)");
+    expect(stdout).toContain("de: translated 1 keys");
+    expect(await readJson(join(project, "locales", "de.json"))).toEqual({
+      cart: "Wagen",
+      menu: { open: "Öffnen" },
+      other: "de: Other"
+    });
+  });
+
+  it("keeps literal dotted keys and counts only what was written", async () => {
+    const project = await createProject({ "locales/en.json": '{ "cart": "Cart", "cart.title": "Title" }' });
+    const { stdout, code } = await runCliWithEnv(project, fakeProvider, "translate", "--to", "de", "--write");
+
+    expect(code).toBe(0);
+    expect(stdout).toContain("de: translated 2 keys");
+    expect(await readJson(join(project, "locales", "de.json"))).toEqual({
+      cart: "de: Cart",
+      "cart.title": "de: Title"
+    });
+  });
+
+  it("creates the folder of a new namespaced language", async () => {
+    const project = await createProject({ "locales/en/common.json": '{ "a": "Hello" }' });
+    const { code } = await runCliWithEnv(project, fakeProvider, "translate", "--to", "fr", "--write");
+
+    expect(code).toBe(0);
+    expect(await readJson(join(project, "locales", "fr", "common.json"))).toEqual({ a: "fr: Hello" });
+  });
+
+  it("leaves a target alone when it is edited while the request is outstanding", async () => {
+    const project = await createProject({
+      "locales/en.json": '{ "a": "Hello", "b": "World" }',
+      "locales/de.json": '{ "a": "Hallo" }'
+    });
+    const edited = '{ "a": "Hallo!", "c": "Neu" }';
+    const edit = JSON.stringify({ path: join(project, "locales", "de.json"), content: edited });
+
+    const { stderr, code } = await runCliWithEnv(
+      project,
+      { ...fakeProvider, FAKE_TRANSLATE_EDIT: edit },
+      "translate",
+      "--to",
+      "de",
+      "--write"
+    );
+
+    expect(code).toBe(2);
+    expect(stderr).toContain("changed on disk");
+    expect(await readFile(join(project, "locales", "de.json"), "utf8")).toBe(edited);
+  });
+
+  it("does not add plural forms that ignoreKeys excludes", async () => {
+    const project = await createProject(
+      { "locales/en.json": '{ "item_one": "{{count}} item", "item_other": "{{count}} items" }' },
+      { ignoreKeys: ["*_few"] }
+    );
+
+    const translate = await runCliWithEnv(project, fakeProvider, "translate", "--to", "pl", "--write");
+
+    expect(translate.code).toBe(0);
+    expect(await cli(project, ["missing"])).toContain("no missing keys");
+    expect(Object.keys((await readJson(join(project, "locales", "pl.json"))) as object)).toEqual([
+      "item_many",
+      "item_one",
+      "item_other"
+    ]);
   });
 });
 

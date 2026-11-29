@@ -1,6 +1,6 @@
 import { pluralFallbackKey } from "@/checks";
-import { getValueByPath, setValueByPath } from "@/keys";
-import type { LocaleFile } from "@/types";
+import { getValueByPath, keyChainOf, setValueByKeyChain } from "@/keys";
+import type { LocaleFile, LocaleObject, LocaleValue } from "@/types";
 
 const ENDPOINT = "https://translation.googleapis.com/language/translate/v2";
 
@@ -14,11 +14,53 @@ export interface TranslationResult {
   translated: number;
   /** Keys left untranslated because the translation lost or mangled a placeholder. */
   skipped: string[];
+  /** Keys left untranslated because the target holds something else where they belong. */
+  conflicts: KeyConflict[];
 }
 
-interface Entry {
+export interface KeyConflict {
   key: string;
+  reason: string;
+}
+
+export interface TranslationPlan {
+  /** What will be sent: each key, the object keys it is stored under, and its source text. */
+  entries: PlannedEntry[];
+  conflicts: KeyConflict[];
+}
+
+interface PlannedEntry {
+  key: string;
+  chain: string[];
   text: string;
+}
+
+/**
+ * Works out where each key goes in the target before anything is sent. A key is stored under
+ * the same object keys as in the source (`"cart.title"` stays one dotted key), and a key the
+ * target cannot hold without replacing something (text where the source has nested keys, or
+ * the reverse) is reported as a conflict instead. Keys with no source text are left out.
+ */
+export function planTranslation(source: LocaleObject, target: LocaleObject, keys: string[]): TranslationPlan {
+  const plan: TranslationPlan = { entries: [], conflicts: [] };
+
+  for (const key of keys) {
+    const entry = sourceEntry(source, key);
+
+    if (!entry) {
+      continue;
+    }
+
+    const reason = conflictIn(target, entry);
+
+    if (reason) {
+      plan.conflicts.push({ key, reason });
+    } else {
+      plan.entries.push(entry);
+    }
+  }
+
+  return plan;
 }
 
 /**
@@ -38,15 +80,8 @@ export async function translateMissingKeys(options: {
     throw new Error("GOOGLE_TRANSLATE_API_KEY is required for the translate command.");
   }
 
-  const entries = options.keys.flatMap((key): Entry[] => {
-    const fallback = pluralFallbackKey(key);
-    const text =
-      getValueByPath(options.source.data, key) ??
-      (fallback === undefined ? undefined : getValueByPath(options.source.data, fallback));
-
-    return typeof text === "string" && text.trim() !== "" ? [{ key, text }] : [];
-  });
-  const result: TranslationResult = { translated: 0, skipped: [] };
+  const { entries, conflicts } = planTranslation(options.source.data, options.target.data, options.keys);
+  const result: TranslationResult = { translated: 0, skipped: [], conflicts };
 
   for (const batch of toBatches(entries)) {
     const masked = batch.map((entry) => maskPlaceholders(entry.text));
@@ -66,7 +101,7 @@ export async function translateMissingKeys(options: {
         return;
       }
 
-      setValueByPath(options.target.data, entry.key, text);
+      setValueByKeyChain(options.target.data, entry.chain, text);
       result.translated += 1;
     });
   }
@@ -74,9 +109,76 @@ export async function translateMissingKeys(options: {
   return result;
 }
 
-function toBatches(entries: Entry[]): Entry[][] {
-  const batches: Entry[][] = [];
-  let current: Entry[] = [];
+function sourceEntry(source: LocaleObject, key: string): PlannedEntry | undefined {
+  let chain = keyChainOf(source, key);
+  let text = chain && getValueByPath(source, key);
+
+  if (!chain) {
+    // A plural form the source language lacks (Polish `item_few`) goes next to `item_other`.
+    const fallback = pluralFallbackKey(key);
+    const fallbackChain = fallback === undefined ? undefined : keyChainOf(source, fallback);
+
+    if (!fallback || !fallbackChain) {
+      return undefined;
+    }
+
+    const stem = fallback.length - "other".length;
+    chain = [
+      ...fallbackChain.slice(0, -1),
+      `${(fallbackChain.at(-1) as string).slice(0, -"other".length)}${key.slice(stem)}`
+    ];
+    text = getValueByPath(source, fallback);
+  }
+
+  return typeof text === "string" && text.trim() !== "" ? { key, chain, text } : undefined;
+}
+
+function conflictIn(target: LocaleObject, { key, chain }: PlannedEntry): string | undefined {
+  const existing = getValueByPath(target, key);
+
+  if (existing !== undefined) {
+    return `the target already has ${describe(existing)} at ${key}`;
+  }
+
+  let current = target;
+
+  for (const [index, segment] of chain.entries()) {
+    if (!Object.hasOwn(current, segment)) {
+      return undefined;
+    }
+
+    const value = current[segment];
+    const path = chain.slice(0, index + 1).join(".");
+
+    if (index === chain.length - 1 || !isObject(value)) {
+      return `the target has ${describe(value)} at ${path}`;
+    }
+
+    current = value;
+  }
+
+  return undefined;
+}
+
+function describe(value: LocaleValue): string {
+  if (Array.isArray(value)) {
+    return "a list";
+  }
+
+  if (isObject(value)) {
+    return "nested keys";
+  }
+
+  return typeof value === "string" ? "text" : `a ${value === null ? "null" : typeof value} value`;
+}
+
+function isObject(value: LocaleValue): value is LocaleObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function toBatches(entries: PlannedEntry[]): PlannedEntry[][] {
+  const batches: PlannedEntry[][] = [];
+  let current: PlannedEntry[] = [];
   let characters = 0;
 
   for (const entry of entries) {
