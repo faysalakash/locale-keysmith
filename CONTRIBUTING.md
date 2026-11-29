@@ -29,9 +29,10 @@ pnpm run check       # lint + format:check + build + test (what CI runs)
 - Modules in `src/` have unit tests in `test/<module>.test.ts`.
 - `test/cli.test.ts` runs the real CLI against temporary copies of the projects in
   `test/fixtures/`, so behaviour changes should get a test there.
-- `pnpm run test` never calls Google Translate. To check `translate` against the real API
-  (placeholders, HTML entities, batching, error messages), run the live tests with a key. A
-  full run sends about 2,000 characters:
+- `pnpm run test` never calls Google Translate. CLI tests of `translate --write` preload
+  `test/support/fake-translate.mjs`, which answers requests offline. To check `translate`
+  against the real API (placeholders, HTML entities, batching, error messages), run the live
+  tests with a key. A full run sends about 2,000 characters:
 
   ```bash
   GOOGLE_TRANSLATE_API_KEY="your-api-key" pnpm run test:live

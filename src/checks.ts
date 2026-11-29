@@ -1,4 +1,4 @@
-import { flattenKeys } from "@/keys";
+import { filterIgnoredKeys, flattenKeys } from "@/keys";
 import type { LocaleFile, LocaleObject, LocaleValue } from "@/types";
 
 // i18next plural keys: `item_one`, `item_other`, and ordinals like `place_ordinal_two`.
@@ -47,10 +47,13 @@ export function expectedKeys(sourceKeys: string[], targetLocale: string): string
   return expected;
 }
 
-export function missingKeys(sourceKeys: string[], target: LocaleFile): string[] {
+/** Expected keys the target lacks. Ignore patterns apply to the target's own plural forms too. */
+export function missingKeys(sourceKeys: string[], target: LocaleFile, ignoreKeys: string[] = []): string[] {
   const present = new Set(flattenKeys(target.data));
 
-  return expectedKeys(sourceKeys, target.locale).filter((key) => !present.has(key));
+  return filterIgnoredKeys(expectedKeys(sourceKeys, target.locale), ignoreKeys).filter(
+    (key) => !present.has(key)
+  );
 }
 
 /** Keys in the target that the source does not have (allowing for the target's plural forms). */

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -74,6 +75,23 @@ export function inferLocale(path: string): string {
   const filename = path.split(/[\\/]/).at(-1) ?? "";
 
   return parseLocalePath(path)?.locale ?? filename.replace(/\.(json|ya?ml)$/i, "");
+}
+
+/**
+ * Throws unless `path` can be created as a new locale file: nothing may exist there yet (a
+ * file that exists but was not scanned would otherwise be replaced) and it must be inside root.
+ */
+export function assertCreatable(path: string, options: WriteOptions = {}): void {
+  if (lstatSync(path, { throwIfNoEntry: false })) {
+    throw new Error(
+      `${path} already exists but is not one of the scanned locale files, so it was not read. ` +
+        "Add it to translationFiles (links are not followed) or move it away."
+    );
+  }
+
+  if (options.root !== undefined) {
+    assertInside(options.root, resolveExisting(dirname(path)), path);
+  }
 }
 
 function createFile(path: string, content: string, root: string | undefined): void {

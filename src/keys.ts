@@ -81,6 +81,35 @@ export function setValueByPath(value: LocaleObject, path: string, nextValue: Loc
   setOwn(current, segments.at(-1) as string, nextValue);
 }
 
+/**
+ * The object keys `path` is stored under, e.g. `["cart.title"]` for a literal dotted key or
+ * `["cart", "title"]` for a nested one; undefined when the path is not present.
+ */
+export function keyChainOf(value: LocaleObject, path: string): string[] | undefined {
+  return findKeyChain(value, path.split("."));
+}
+
+/** Stores `nextValue` under exactly these object keys, creating the missing objects on the way. */
+export function setValueByKeyChain(value: LocaleObject, chain: string[], nextValue: LocaleValue): void {
+  let current = value;
+
+  for (const key of chain.slice(0, -1)) {
+    if (!Object.hasOwn(current, key)) {
+      setOwn(current, key, {});
+    }
+
+    const child = current[key];
+
+    if (!isPlainObject(child)) {
+      throw new Error(`Cannot store a value below "${key}", which is not an object.`);
+    }
+
+    current = child;
+  }
+
+  setOwn(current, chain.at(-1) as string, nextValue);
+}
+
 export function deleteValueByPath(value: LocaleObject, path: string): void {
   const chain = findKeyChain(value, path.split("."));
 
