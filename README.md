@@ -1,7 +1,6 @@
 # locale-keysmith
 
 [![npm](https://img.shields.io/npm/v/locale-keysmith)](https://www.npmjs.com/package/locale-keysmith)
-[![Test](https://github.com/faysalakash/locale-keysmith/actions/workflows/test.yml/badge.svg)](https://github.com/faysalakash/locale-keysmith/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/npm/l/locale-keysmith)](LICENSE)
 
 Keep your i18n locale files complete and tidy, from the command line or in CI.
