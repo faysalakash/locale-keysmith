@@ -2,17 +2,21 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import chalk from "chalk";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
 import {
   absentLocaleFiles,
   healthIssues,
+  pluralFallbackKey,
   missingKeys,
   missingLocaleFiles,
   removableKeys,
   unusedKeys
 } from "@/checks";
 import type { HealthIssue } from "@/checks";
+import { formatAnnotation, keyLine } from "@/annotations";
+import type { Annotation } from "@/annotations";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
 import { globFiles } from "@/glob";
 import { detectConfig } from "@/init";
@@ -160,7 +164,8 @@ program
       .conflicts("json")
   )
   .option("--write", "Write the filled keys to disk (with --fill)")
-  .action(async (options: { json?: boolean; fill?: FillValue; write?: boolean }) => {
+  .addOption(githubOption().conflicts(["json", "fill"]))
+  .action(async (options: { json?: boolean; fill?: FillValue; write?: boolean; github?: boolean }) => {
     if (options.write && !options.fill) {
       throw new Error("--write only works together with --fill.");
     }
@@ -178,7 +183,11 @@ program
     const results = groups.flatMap(({ source, targets }) => {
       const sourceKeys = filterIgnoredKeys(flattenKeys(source.data), config.ignoreKeys);
 
-      return targets.map((file) => ({ file, missing: missingKeys(sourceKeys, file, config.ignoreKeys) }));
+      return targets.map((file) => ({
+        source,
+        file,
+        missing: missingKeys(sourceKeys, file, config.ignoreKeys)
+      }));
     });
 
     if (absent.length > 0 || results.some((result) => result.missing.length > 0)) {
@@ -213,13 +222,33 @@ program
         console.log(`  ${key}`);
       }
     }
+
+    if (options.github) {
+      printAnnotations([
+        ...absent.map((file) => ({
+          level: "error" as const,
+          title: "locale-keysmith missing-file",
+          message: `${relativePath(file.path)} does not exist`
+        })),
+        ...results.flatMap(({ source, file, missing }) =>
+          missing.map((key) => ({
+            level: "error" as const,
+            title: "locale-keysmith missing",
+            message: `missing ${label(file, groups)} ${key}`,
+            file: source.path,
+            line: sourceLine(source, key)
+          }))
+        )
+      ]);
+    }
   });
 
 program
   .command("unused")
   .description("Find translation keys not used in source files (exits 1 when any are unused)")
   .option("--json", "Print the result as JSON")
-  .action(async (options: { json?: boolean }) => {
+  .addOption(githubOption().conflicts("json"))
+  .action(async (options: { json?: boolean; github?: boolean }) => {
     const config = loadConfig();
     const groups = await loadGroups(config.sourceLocale);
     const usage = await loadUsage(groups, config);
@@ -256,6 +285,20 @@ program
     if (total === 0) {
       console.log(chalk.green("No unused keys found."));
     }
+
+    if (options.github) {
+      printAnnotations(
+        results.flatMap(({ source, unused }) =>
+          unused.map((key) => ({
+            level: "error" as const,
+            title: "locale-keysmith unused",
+            message: `unused ${key}`,
+            file: source.path,
+            line: keyLine(source, key)
+          }))
+        )
+      );
+    }
   });
 
 program
@@ -264,7 +307,8 @@ program
     "Report unsorted files, duplicate/missing/extra/unused keys, empty values and type mismatches (exits non-zero on any issue)"
   )
   .option("--json", "Print the result as JSON")
-  .action(async (options: { json?: boolean }) => {
+  .addOption(githubOption().conflicts("json"))
+  .action(async (options: { json?: boolean; github?: boolean }) => {
     const config = loadConfig();
     const { groups, orphans } = await loadAllGroups(config.sourceLocale);
     const issues = healthIssues(groups, config, await loadUsage(groups, config), orphans);
@@ -294,6 +338,10 @@ program
 
     for (const issue of issues) {
       console.log(formatIssue(issue, groups));
+    }
+
+    if (options.github) {
+      printAnnotations(issues.map((issue) => issueAnnotation(issue, groups)));
     }
 
     if (issues.length === 0) {
@@ -857,6 +905,47 @@ function relativePath(path: string): string {
 /** The locale, plus the file path when there is more than one group to tell apart. */
 function label(file: LocaleFile, groups: LocaleGroup[]): string {
   return groups.length > 1 ? `${file.locale} (${relativePath(file.path)})` : file.locale;
+}
+
+function githubOption(): Option {
+  return new Option("--github", "Also report each problem as a GitHub Actions annotation");
+}
+
+function printAnnotations(annotations: Annotation[]): void {
+  for (const annotation of annotations) {
+    console.log(formatAnnotation(annotation));
+  }
+}
+
+/** Where a source key is written; a plural form the source lacks points at its `_other` form. */
+function sourceLine(source: LocaleFile, key: string): number | undefined {
+  const fallback = pluralFallbackKey(key);
+
+  return keyLine(source, key) ?? (fallback === undefined ? undefined : keyLine(source, fallback));
+}
+
+/** A missing key is shown on the source file, where its text is; other issues on their own file. */
+function issueAnnotation(issue: HealthIssue, groups: SourcedGroup[]): Annotation {
+  const annotation: Annotation = {
+    level: ["unsorted", "empty", "untranslated"].includes(issue.type) ? "warning" : "error",
+    title: `locale-keysmith ${issue.type}`,
+    message: stripVTControlCharacters(formatIssue(issue, groups))
+  };
+  const source = groups.find((group) => group.targets.includes(issue.file))?.source;
+
+  if (issue.type === "missing-file") {
+    return annotation;
+  }
+
+  if (issue.type === "missing" && source && issue.key) {
+    return { ...annotation, file: source.path, line: sourceLine(source, issue.key) };
+  }
+
+  return {
+    ...annotation,
+    file: issue.file.path,
+    line: issue.key ? keyLine(issue.file, issue.key) : undefined
+  };
 }
 
 function describePlaceholders({ placeholders }: HealthIssue): string {

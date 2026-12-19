@@ -17,7 +17,7 @@ source text.
   endings and YAML comments.
 - **Translate:** fill missing keys via Google Translate, with `{{placeholders}}`, ICU messages
   and `<0>tags</0>` kept intact, or offline with the source text or an empty string.
-- **CI-ready:** `--json` output, and exit codes that tell "issues found" apart from "the check
+- **CI-ready:** `--json` output, GitHub annotations on the lines at fault, and exit codes that tell "issues found" apart from "the check
   itself failed".
 - **Zero config:** works out of the box for a `src` folder; `init` writes a config for
   anything else.
@@ -357,8 +357,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - run: npx --yes locale-keysmith@0 health
+      - run: npx --yes locale-keysmith@0 health --github
 ```
+
+`--github` (on `health`, `missing` and `unused`) also prints each problem as a GitHub Actions
+annotation, so it shows on the file and line in the pull request's changed files: a missing key
+on the source text that lacks a translation, other problems on the key itself. GitHub shows up
+to 10 errors and 10 warnings per step inline, so the full list stays in the log.
 
 If locale-keysmith is a dev dependency, run your install step (`npm ci`) and then
 `npx locale-keysmith health`, so CI uses the version in your lockfile. To check only for

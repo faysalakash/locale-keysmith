@@ -1155,6 +1155,50 @@ describe("cli missing --fill", () => {
   });
 });
 
+describe("cli --github", () => {
+  it("adds an annotation for each issue, on the line of its key", async () => {
+    const project = await createHealthyProject();
+    await writeFile(
+      join(project, "locales", "de.json"),
+      '{\n  "greeting": {\n    "hello": "Hallo {{name}}"\n  }\n}\n'
+    );
+    await writeFile(
+      join(project, "locales", "en.json"),
+      '{\n  "greeting": {\n    "bye": "Bye",\n    "hello": "Hello"\n  }\n}\n'
+    );
+    const env = { GITHUB_WORKSPACE: project };
+
+    const health = await runCliWithEnv(project, env, "health", "--github");
+    const missing = await runCliWithEnv(project, env, "missing", "--github");
+    const unused = await runCliWithEnv(project, env, "unused", "--github");
+    const en = join("locales", "en.json");
+
+    expect(health.code).toBe(1);
+    expect(health.stdout).toContain(
+      `::error file=${en},line=3,title=locale-keysmith missing::missing de greeting.bye`
+    );
+    expect(health.stdout).toContain(
+      `::error file=${join("locales", "de.json")},line=3,title=locale-keysmith placeholder::placeholder de greeting.hello (unexpected {{name}})`
+    );
+    expect(health.stdout).toContain(
+      `::error file=${en},line=3,title=locale-keysmith unused::unused greeting.bye`
+    );
+    expect(missing.stdout).toContain(
+      `::error file=${en},line=3,title=locale-keysmith missing::missing de greeting.bye`
+    );
+    expect(unused.stdout).toContain(
+      `::error file=${en},line=3,title=locale-keysmith unused::unused greeting.bye`
+    );
+  });
+
+  it.each([["health"], ["missing"], ["unused"]])("cannot be combined with --json in %s", async (command) => {
+    const { stderr, code } = await runCli(await createHealthyProject(), command, "--github", "--json");
+
+    expect(code).toBe(2);
+    expect(stderr).toContain("'--github' cannot be used with option '--json'");
+  });
+});
+
 describe("cli rename", () => {
   async function createProject(): Promise<string> {
     const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
