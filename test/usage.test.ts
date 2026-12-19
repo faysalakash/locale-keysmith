@@ -181,6 +181,26 @@ describe("collectKeyUsage", () => {
   });
 });
 
+describe("vue-i18n usage", () => {
+  it("detects tc, te and tm calls", () => {
+    const used = collectUsedKeys('$tc("apples", 2); tc("pears"); $te("menu"); tm("steps");');
+
+    expect([...used].sort()).toEqual(["apples", "menu", "pears", "steps"]);
+  });
+
+  it("detects keys in templates", () => {
+    const source = `
+      <i18n-t keypath="terms" tag="p" />
+      <i18n path="legacy" />
+      <p v-t="'hello'"></p>
+      <p v-t.preserve="{ path: 'greeting', args: { name } }"></p>
+      <router-link path="home" />
+    `;
+
+    expect([...collectUsedKeys(source)].sort()).toEqual(["greeting", "hello", "legacy", "terms"]);
+  });
+});
+
 describe("isKeyUsed", () => {
   const usage = collectKeyUsage(`
     t("cart.item", { count });
@@ -227,6 +247,16 @@ describe("collectCatalogUsage", () => {
     });
 
     expect([...keys].sort()).toEqual(["brand", "cart.item", "common:menu.home"]);
+  });
+
+  it("records vue-i18n linked messages but not e-mail addresses", () => {
+    const { keys } = collectCatalogUsage({
+      title: "@:brand app",
+      menu: "@.lower:(menu.title).",
+      help: "Write to help@example.com or @.capitalize:support.name."
+    });
+
+    expect([...keys].sort()).toEqual(["brand", "menu.title", "support.name"]);
   });
 });
 

@@ -17,6 +17,9 @@ const pluralSuffix = /^_(?:ordinal_)?(?:zero|one|two|few|many|other)$/;
 // "$t(cart.title)" and "$t(common:cart.title, { ... })" inside a translation.
 const nestingPattern = /\$t\(\s*(["']?)((?:[A-Za-z0-9_-]+:)?)([^"',()\s]+)\1/g;
 
+// vue-i18n linked messages: "@:cart.title", "@.lower:(cart.title)".
+const linkedPattern = /(@(?:\.\w+)*:)(?:\(([^()\s]+)\)|([\w-]+(?:\.[\w-]+)*))/g;
+
 // A quoted key with an optional namespace, or the static start of a template literal.
 const literalPattern =
   /(["'])((?:[A-Za-z0-9_-]+:)?)([A-Za-z0-9_$.-]+)\1|`((?:[A-Za-z0-9_-]+:)?)([A-Za-z0-9_$.-]+?)(`|\$\{)/g;
@@ -25,8 +28,9 @@ const literalPattern =
 const prefixPosition = /(?:\bkeyPrefix\s*:|\bgetFixedT\([^(),]*,[^(),]*,)\s*$/;
 
 // A key without a dot is only renamed where it is clearly a key: t("title"), i18nKey="title",
-// or a keyPrefix.
-const keyPosition = /(?:\bi18nKey\s*=\s*\{?|\bkeyPrefix\s*:|\bgetFixedT\([^(),]*,[^(),]*,)\s*$/;
+// a keyPrefix, and vue-i18n's keypath="title", v-t="'title'" and v-t="{ path: 'title' }".
+const keyPosition =
+  /(?:\bi18nKey\s*=\s*\{?|\bkeyPrefix\s*:|\bgetFixedT\([^(),]*,[^(),]*,|<i18n(?:-t)?\b[^>]*\s(?:keypath|path)\s*=|\bv-t(?:\.\w+)*\s*=\s*"(?:\{[^"]*\bpath\s*:)?)\s*$/;
 
 export interface LocaleRename {
   file: LocaleFile;
@@ -255,17 +259,27 @@ export function renameInSource(
   return result;
 }
 
-/** Renames `$t()` references; `bare` says whether ones without a namespace count. */
+/** Renames `$t()` and linked-message references; `bare` says whether ones without a namespace count. */
 function renameNesting(text: string, from: string, to: string, scope: RenameScope, bare: boolean): string {
-  return text.replace(nestingPattern, (match, quote: string, namespace: string, key: string) => {
-    const next = renamedKey(key, from, to);
-    const applies =
-      namespace === "" ? bare : scope.namespace === undefined || namespace === `${scope.namespace}:`;
+  return text
+    .replace(nestingPattern, (match, quote: string, namespace: string, key: string) => {
+      const next = renamedKey(key, from, to);
+      const applies =
+        namespace === "" ? bare : scope.namespace === undefined || namespace === `${scope.namespace}:`;
 
-    return next === undefined || !applies
-      ? match
-      : `${match.slice(0, match.length - key.length - quote.length)}${next}${quote}`;
-  });
+      return next === undefined || !applies
+        ? match
+        : `${match.slice(0, match.length - key.length - quote.length)}${next}${quote}`;
+    })
+    .replace(linkedPattern, (match, link: string, wrapped?: string, key?: string) => {
+      const next = renamedKey(wrapped ?? (key as string), from, to);
+
+      if (next === undefined || !bare) {
+        return match;
+      }
+
+      return wrapped === undefined ? `${link}${next}` : `${link}(${next})`;
+    });
 }
 
 /** Removes the value under exactly these object keys, and any object left empty above it. */

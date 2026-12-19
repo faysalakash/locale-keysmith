@@ -1,7 +1,12 @@
 // Interpolation that must reach a translation unchanged: i18next {{name}}, ICU {count} and
 // {count, plural, ...} (any balanced braces), <0>/</0>/<br/>/<b> tags from <Trans>, i18next
-// nesting $t(key), and printf-style %s / %1$s.
-const patterns = [/^<\/?[A-Za-z0-9][^<>]*>/, /^\$t\([^)]*\)/, /^%(?:\d+\$)?[sdif@]/];
+// nesting $t(key), vue-i18n linked messages @:key / @.lower:(key), and printf-style %s / %1$s.
+const patterns = [
+  /^<\/?[A-Za-z0-9][^<>]*>/,
+  /^\$t\([^)]*\)/,
+  /^@(?:\.\w+)*:(?:\([^()\s]+\)|[\w-]+(?:\.[\w-]+)*)/,
+  /^%(?:\d+\$)?[sdif@]/
+];
 
 /** The placeholder that starts at `index` in `text`, if one does. */
 export function placeholderAt(text: string, index: number): string | undefined {

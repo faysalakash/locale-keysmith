@@ -201,6 +201,26 @@ describe("placeholderMismatches", () => {
       { key: "cart.item_few", missing: [], unexpected: ["{{cnt}}"] }
     ]);
   });
+
+  it("compares vue-i18n plural messages by which placeholders they use", () => {
+    const vue = { apples: "no apples | one apple | {count} apples", brand: "@:company app" };
+
+    expect(placeholderMismatches(vue, { apples: "{count} 個", brand: "@:company アプリ" })).toEqual([]);
+    expect(
+      placeholderMismatches(vue, { apples: "keine Äpfel | ein Apfel | {n} Äpfel", brand: "App" })
+    ).toEqual([
+      { key: "apples", missing: ["{count}"], unexpected: ["{n}"] },
+      { key: "brand", missing: ["@:company"], unexpected: [] }
+    ]);
+  });
+
+  it("still counts repeated placeholders when both texts have the same forms", () => {
+    const source = { profile: "{{user}} | {{user}}'s profile" };
+
+    expect(placeholderMismatches(source, { profile: "{{user}} | Profil" })).toEqual([
+      { key: "profile", missing: ["{{user}}"], unexpected: [] }
+    ]);
+  });
 });
 
 describe("untranslatedKeys", () => {

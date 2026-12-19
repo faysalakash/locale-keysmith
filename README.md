@@ -28,9 +28,14 @@ locale-keysmith is built around **i18next** conventions, as used by react-i18nex
 next-i18next and i18next-http-backend: plural suffixes (`_one`, `_other`, ...), context,
 namespaces and `keyPrefix` are all understood.
 
+**vue-i18n** works too: `$t`, `$tc`, `$te` and `$tm` calls, `<i18n-t keypath="...">`,
+`v-t="'key'"` and `v-t="{ path: 'key' }"` count as usage, and linked messages
+(`"@:brand app"`, `"@.lower:(menu.title)"`) keep the keys they link to. Plural messages such as
+`"no apples | one apple | {count} apples"` are compared by which placeholders they use, so a
+language with one form (`"{count} 個"`) is not reported.
+
 Other libraries that keep translations in JSON/YAML key files and read them with `t("key")`
-or `$t("key")` (vue-i18n, for example) work for the key checks, but plural forms are checked
-by i18next's rules.
+work for the key checks, but `_one`/`_other` plural keys are checked by i18next's rules.
 
 ## Install
 
@@ -311,7 +316,7 @@ Requires the `GOOGLE_TRANSLATE_API_KEY` environment variable; it is sent in a re
 never in the URL.
 
 - **Placeholders are protected.** `{{name}}`, `{count}`, ICU messages such as
-  `{count, plural, ...}`, `<0>…</0>` and other tags, `$t(key)` and `%s` are passed through
+  `{count, plural, ...}`, `<0>…</0>` and other tags, `$t(key)`, `@:key` and `%s` are passed through
   untranslated. If a translation comes back with a placeholder missing, that key is skipped
   with a warning rather than written broken. (The text inside an ICU message is kept as is.)
 - **Progress is saved.** If a request fails midway, the keys translated so far are written
@@ -467,7 +472,7 @@ side by side) are reported as an error.
 referenced indirectly. All of these are detected:
 
 ```ts
-t("app.title"); // direct call (also i18n.t / $t / translate)
+t("app.title"); // direct call (also i18n.t / $t / translate, and vue-i18n $tc / $te / $tm)
 <Trans i18nKey="banner.welcome" />; // JSX i18nKey prop
 t(online ? "status.online" : "status.offline"); // ternary branches
 t(["error.specific", "error.generic"]); // fallback keys
@@ -495,8 +500,9 @@ const { t } = useTranslation("translation", { keyPrefix: "settings" });
 t("title"); // keyPrefix: settings.title is used (also getFixedT(lng, ns, "settings"))
 ```
 
-Translations can use other keys through i18next nesting, as in `"title": "$t(brand) app"`.
-A key referenced that way from any locale file is used too.
+Translations can use other keys through i18next nesting, as in `"title": "$t(brand) app"`,
+or vue-i18n linked messages, as in `"title": "@:brand app"`. A key referenced that way from any
+locale file is used too.
 
 A namespaced reference only counts for its own namespace: with `public/locales/en/account.json`
 and `public/locales/en/home.json`, `t("account:title")` keeps `title` in `account.json` but
