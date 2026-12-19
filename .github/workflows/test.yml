@@ -28,6 +28,12 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Lint and formatting do not depend on the Node version, so they run once, in this job
+      # rather than jobs of their own, which would each be billed a full minute.
+      - if: matrix.node == '26'
+        run: pnpm run lint
+      - if: matrix.node == '26'
+        run: pnpm run format:check
       - run: pnpm run build
       - run: pnpm run test
       # Install the packed tarball with npm and run it through npx, exactly like a user would.
