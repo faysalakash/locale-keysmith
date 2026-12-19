@@ -42,6 +42,7 @@ pnpm run check       # lint + format:check + build + test (what CI runs)
 
 | File                  | Responsibility                                                     |
 | --------------------- | ------------------------------------------------------------------ |
+| `src/annotations.ts`  | GitHub Actions annotations for `--github`                          |
 | `src/cli.ts`          | Commands, output and exit codes                                    |
 | `src/checks.ts`       | The checks behind `missing`, `unused` and `health`                 |
 | `src/config.ts`       | Loading and validating the config file                             |
