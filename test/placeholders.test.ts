@@ -19,6 +19,13 @@ describe("findPlaceholders", () => {
     ]);
   });
 
+  it("finds vue-i18n linked messages", () => {
+    expect(findPlaceholders("@:brand and @.lower:(menu.title), mail me@example.com")).toEqual([
+      "@:brand",
+      "@.lower:(menu.title)"
+    ]);
+  });
+
   it("finds nothing in plain text", () => {
     expect(findPlaceholders("Just text, 100% sure")).toEqual([]);
   });

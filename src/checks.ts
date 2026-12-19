@@ -401,8 +401,14 @@ export function placeholderMismatches(
     }
 
     const plural = fallback !== undefined || pluralKey.test(key);
-    const expected = comparablePlaceholders(sourceText, plural);
-    const actual = comparablePlaceholders(text, plural);
+    // A vue-i18n plural ("no apples | one apple | {count} apples") has as many forms as its
+    // language needs, each repeating or dropping placeholders; with a different number of forms
+    // only which placeholders appear can be compared.
+    const forms = (value: string): number => translatableText(value).split("|").length;
+    const choices = forms(sourceText) !== forms(text);
+    const unique = (values: string[]): string[] => (choices ? [...new Set(values)] : values);
+    const expected = unique(comparablePlaceholders(sourceText, plural));
+    const actual = unique(comparablePlaceholders(text, plural));
     const missing = multisetDifference(expected, actual);
     const unexpected = multisetDifference(actual, expected);
 

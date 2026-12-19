@@ -67,6 +67,16 @@ describe("planLocaleRename", () => {
     expect(plan.nested.sort()).toEqual(["footer", "title"]);
   });
 
+  it("rewrites vue-i18n linked messages", () => {
+    const plan = planLocaleRename(
+      localeFile({ brand: "Acme", title: "@:brand app", lower: "@.lower:(brand)." }),
+      "brand",
+      "company"
+    );
+
+    expect(plan.data).toEqual({ company: "Acme", title: "@:company app", lower: "@.lower:(company)." });
+  });
+
   it("moves keys only in files of the scoped namespace, and its namespaced references anywhere", () => {
     const scope = { namespace: "account", bareKeys: false };
     const account = {
@@ -133,6 +143,24 @@ describe("renameInSource", () => {
       't("bag", { count });'
     ]);
     expect(result.edits.map(({ line }) => line)).toEqual([1, 2, 3, 4, 6]);
+  });
+
+  it("renames keys in vue-i18n calls and templates", () => {
+    const source = [
+      '<i18n-t keypath="cart" tag="p" />',
+      "<p v-t=\"'cart'\"></p>",
+      "<p v-t=\"{ path: 'cart' }\"></p>",
+      "$tc('cart', 2);",
+      "const route = { path: 'cart' };"
+    ].join("\n");
+
+    expect(renameInSource(source, "cart", "bag").content.split("\n")).toEqual([
+      '<i18n-t keypath="bag" tag="p" />',
+      "<p v-t=\"'bag'\"></p>",
+      "<p v-t=\"{ path: 'bag' }\"></p>",
+      "$tc('bag', 2);",
+      "const route = { path: 'cart' };"
+    ]);
   });
 
   it("warns about references it cannot rename", () => {

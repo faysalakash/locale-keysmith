@@ -40,13 +40,21 @@ export interface UsageReason {
 const namespace = "(?:[A-Za-z0-9_-]+:)?";
 const segment = "[A-Za-z0-9_$-]+";
 
-// t("key"), i18n.t('key'), $t(`key`), translate("key"): the first argument is read by callKeys.
-const callStart = /(?<![\w$])(?:t|\$t|translate)\(/g;
+// t("key"), i18n.t('key'), $t(`key`), translate("key"), and vue-i18n's tc/te/tm: the first
+// argument is read by callKeys.
+const callStart = /(?<![\w$])(?:\$?(?:t|tc|te|tm)|translate)\(/g;
 const MAX_ARGUMENT_LENGTH = 1000;
 
 // Literals may not contain quotes or newlines, so a stray apostrophe (`Don't`) cannot
 // open a fake string that swallows the code after it.
 const i18nKeyPattern = /\bi18nKey\s*=\s*\{?\s*(["'`])((?:(?!\1)[^\n])+)\1/g; // <Trans i18nKey="key" />
+
+// vue-i18n templates: <i18n-t keypath="key">, v-t="'key'" and v-t="{ path: 'key' }".
+const vuePatterns = [
+  /<i18n(?:-t)?\b[^>]*?\s(?:keypath|path)\s*=\s*(["'])([^"'\n]+)\1/g,
+  /\bv-t(?:\.\w+)*\s*=\s*"\s*(['`])([^'`\n]+)\1\s*"/g,
+  /\bv-t(?:\.\w+)*\s*=\s*"\{[^"]*?\bpath\s*:\s*(['`])([^'`\n]+)\1/g
+];
 
 // i18next selectors: t($ => $.menu.title), t(($) => $["menu"].title).
 const selectorPattern = new RegExp(
@@ -57,6 +65,9 @@ const selectorSegment = /\.\s*([A-Za-z_$][\w$]*)|\[\s*(?:"([^"\n]*)"|'([^'\n]*)'
 
 // i18next nesting inside a translation: "$t(brand) app", "$t(common:brand, { ... })".
 const nestingPattern = /\$t\(\s*(["']?)([^"',()\s]+)\1/g;
+
+// vue-i18n linked messages: "@:brand app", "@.lower:(menu.title)".
+const linkedPattern = /@(?:\.\w+)*:(?:\(([^()\s]+)\)|([\w-]+(?:\.[\w-]+)*))/g;
 
 const namespaced = /^([A-Za-z0-9_-]+):(.+)$/;
 
@@ -127,7 +138,7 @@ export function collectKeyUsage(
   for (const found of [
     ...callKeys(content),
     ...selectorKeys(content),
-    ...literalMatches(content, [i18nKeyPattern])
+    ...literalMatches(content, [i18nKeyPattern, ...vuePatterns])
   ]) {
     record(usage.keys, found);
   }
@@ -156,8 +167,14 @@ export function collectCatalogUsage(
   path = ""
 ): KeyUsage {
   if (typeof value === "string") {
+    const reference = file === undefined ? undefined : { file, from: path };
+
     for (const match of value.matchAll(nestingPattern)) {
-      addKey(usage, usage.keys, match[2], file === undefined ? undefined : { file, from: path });
+      addKey(usage, usage.keys, match[2], reference);
+    }
+
+    for (const match of value.matchAll(linkedPattern)) {
+      addKey(usage, usage.keys, match[1] ?? match[2], reference);
     }
   } else if (value !== null && typeof value === "object") {
     for (const [key, child] of Object.entries(value)) {
