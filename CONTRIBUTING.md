@@ -7,7 +7,7 @@ can agree on the approach.
 
 You need **Node.js 26.13.1** and **pnpm 12.23.0**, the versions pinned in `.tool-versions`
 (asdf and mise pick them up automatically). The published package supports Node.js 22.12 and
-newer; CI tests 22.12.0, 22, 24 and 26.
+newer; CI tests 22.12.0, 24 and 26.
 
 ```bash
 pnpm install
