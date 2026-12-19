@@ -208,13 +208,28 @@ export function assertWritable(file: LocaleFile, options: WriteOptions = {}): vo
     return;
   }
 
-  const target = realpathSync(file.path);
+  assertReplaceable(file.path, options);
+}
+
+/** Throws unless the existing file at `path` can be replaced: inside root, in a writable folder. */
+export function assertReplaceable(path: string, options: WriteOptions = {}): void {
+  const target = realpathSync(path);
 
   if (options.root !== undefined) {
-    assertInside(options.root, target, file.path);
+    assertInside(options.root, target, path);
   }
 
-  assertWritableDirectory(dirname(target), file.path);
+  assertWritableDirectory(dirname(target), path);
+}
+
+/** Replaces a text file the way `writeLocaleFile` replaces a locale file. */
+export function replaceTextFile(
+  path: string,
+  content: string,
+  original: string,
+  options: WriteOptions = {}
+): void {
+  replaceFile(path, content, original, options.root);
 }
 
 /**

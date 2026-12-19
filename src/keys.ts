@@ -142,6 +142,19 @@ export function setValueByKeyChain(value: LocaleObject, chain: string[], nextVal
   setOwn(current, chain.at(-1) as string, nextValue);
 }
 
+/** Renames a key of `object` where it stands, keeping the order of the other keys. */
+export function renameProperty(object: LocaleObject, from: string, to: string): void {
+  const entries = Object.entries(object);
+
+  for (const [key] of entries) {
+    delete object[key];
+  }
+
+  for (const [key, value] of entries) {
+    setOwn(object, key === from ? to : key, value);
+  }
+}
+
 export function deleteValueByPath(value: LocaleObject, path: string): void {
   const chain = findKeyChain(value, path.split("."));
 

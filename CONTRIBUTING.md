@@ -51,6 +51,7 @@ pnpm run check       # lint + format:check + build + test (what CI runs)
 | `src/plan.ts`         | The file changes `sort` and `remove-unused` preview and then write |
 | `src/placeholders.ts` | Finding and comparing `{{name}}`, ICU, tag and `$t()` placeholders |
 | `src/parser.ts`       | Reading and writing JSON/YAML, keeping formatting                  |
+| `src/rename.ts`       | Renaming a key in locale and source files for `rename`             |
 | `src/scanner.ts`      | Finding locale files and grouping translations                     |
 | `src/translate.ts`    | Google Translate requests and placeholder masking                  |
 | `src/usage.ts`        | Detecting which keys the source code uses                          |

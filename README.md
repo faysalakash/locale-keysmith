@@ -13,7 +13,7 @@ source text.
 
 - **Audit:** one `health` command reports missing, extra, unused, duplicate and empty keys,
   type mismatches, broken placeholders, missing files and unsorted files.
-- **Clean up:** `sort` and `remove-unused` rewrite files while keeping their indentation, line
+- **Clean up:** `sort`, `remove-unused` and `rename` rewrite files while keeping their indentation, line
   endings and YAML comments.
 - **Translate:** fill missing keys via Google Translate, with `{{placeholders}}`, ICU messages
   and `<0>tags</0>` kept intact, or offline with the source text or an empty string.
@@ -70,6 +70,7 @@ work the same way.
 | `why <key>`     | Show where and how a key is used.                                                      |
 | `sort`          | Sort every locale file's keys alphabetically (nested too).                             |
 | `remove-unused` | Delete unused keys from every locale file.                                             |
+| `rename`        | Rename a key in every locale file and in the code that uses it.                        |
 | `translate`     | Fill missing keys in target locales via Google Translate.                              |
 
 ### `init`
@@ -254,6 +255,38 @@ exactly what `--write` would do, and nothing is written until every change is wo
 > **Warning:** `--write` deletes translations. Commit your work first and read the list it prints: a key
 > that your code builds entirely at runtime cannot be detected (see
 > [Key usage detection](#key-usage-detection)). Protect such keys with `ignoreKeys`.
+
+### `rename`
+
+```bash
+npx locale-keysmith rename cart.title checkout.heading           # preview
+npx locale-keysmith rename cart.title checkout.heading --write
+```
+
+Renames a key in every locale file, together with the keys under it (`cart` moves `cart.title`
+too) and its plural forms (`cart.item_one`, `cart.item_other`). A key renamed within its parent
+keeps its place, a dotted `"cart.title"` stays one dotted key, and a sorted file stays sorted.
+`$t(cart.title)` references inside translations are renamed as well.
+
+In the source files, every quoted key is renamed: `t("cart.title")`, `i18nKey="cart.title"`,
+`"shop:cart.title"`, and the static start of a built key, as in ``t(`cart.${id}`)``. A key
+without a dot, such as `title`, is only renamed inside `t()`, `i18nKey` and `keyPrefix`, so an
+unrelated `"title"` string is left alone. Like the usage check, any quoted dotted key counts,
+including one in a comment, so read the preview before writing.
+
+With namespaces (`locales/en/account.json`), a key that exists in more than one namespace must
+be named with its namespace: `rename account:title heading` renames it in the `account` files
+and in `account:title` references, and lists references without a namespace (`t("title")`)
+to check by hand, since they may mean another namespace's `title`.
+
+Some references cannot be renamed safely. They are listed with their line, to check by hand:
+keys built at runtime under a prefix of the old key, `t()` calls in a file that sets a
+`keyPrefix` (which may read a key under the prefix instead), selector calls such as
+`t(($) => $.cart.title)`, and keys like `cart.item_male` that may be a context form of the old
+key.
+
+Nothing is written when the new key is already taken in any locale file, when any file cannot
+be written, or when a file changed after it was read.
 
 ### `translate`
 

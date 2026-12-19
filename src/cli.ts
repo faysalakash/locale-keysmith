@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import chalk from "chalk";
@@ -14,12 +14,20 @@ import {
 } from "@/checks";
 import type { HealthIssue } from "@/checks";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
+import { globFiles } from "@/glob";
 import { detectConfig } from "@/init";
 import { filterIgnoredKeys, flattenKeys, getValueByPath, setValueByKeyChain, sortObjectKeys } from "@/keys";
-import { assertWritable, readLocaleFile, writeLocaleFile } from "@/parser";
+import {
+  assertReplaceable,
+  assertWritable,
+  readLocaleFile,
+  replaceTextFile,
+  writeLocaleFile
+} from "@/parser";
 import { applyChanges, planRemoval, planSort } from "@/plan";
 import type { FileChange } from "@/plan";
 import { isLocaleCode, localeFilePath, parseLocalePath } from "@/locale-path";
+import { planLocaleRename, renameInSource, renamedKey } from "@/rename";
 import { groupLocaleFiles, loadLocaleFiles, scanTranslationFiles } from "@/scanner";
 import type { LocaleGroup } from "@/scanner";
 import { planTranslation, translateMissingKeys } from "@/translate";
@@ -440,6 +448,130 @@ program
   });
 
 program
+  .command("rename")
+  .description("Rename a key, with the keys under it and its plural forms, in locale and source files")
+  .argument(
+    "<from>",
+    "The key to rename, e.g. cart.title, or shop:cart.title for one namespace",
+    parseNamespacedKey
+  )
+  .argument("<to>", "Its new name, e.g. basket.title", parseKey)
+  .option("--write", "Write changes to disk")
+  .action(async (from: string, to: string, options: { write?: boolean }) => {
+    if (from.slice(from.indexOf(":") + 1) === to) {
+      throw new Error("The new key is the same as the old one.");
+    }
+
+    const config = loadConfig();
+    const root = process.cwd();
+    const files = await loadLocaleFiles();
+    const [namespace, key] = from.includes(":") ? from.split(":") : [undefined, from];
+    const namespaces = [
+      ...new Set(
+        files
+          .filter((file) => flattenKeys(file.data).some((name) => renamedKey(name, key, to) !== undefined))
+          .map((file) => parseLocalePath(file.path)?.namespace)
+      )
+    ];
+
+    if (namespaces.length === 0 || (namespace !== undefined && !namespaces.includes(namespace))) {
+      throw new Error(`No locale file has the key "${from}".`);
+    }
+
+    if (namespace === undefined && namespaces.length > 1) {
+      throw new Error(
+        `"${key}" is in more than one namespace (${namespaces.join(", ")}); name one, as in ${namespaces[0]}:${key}.`
+      );
+    }
+
+    const scope = { namespace: namespace ?? namespaces[0], bareKeys: namespaces.length === 1 };
+    const plans = files.map((file) => planLocaleRename(file, key, to, scope));
+
+    const collisions = plans.flatMap(({ file, collisions }) =>
+      collisions.map((key) => `  - ${relativePath(file.path)}: ${key} is already taken`)
+    );
+
+    if (collisions.length > 0) {
+      throw new Error(`Cannot rename ${from} to ${to}; nothing was changed:\n${collisions.join("\n")}`);
+    }
+
+    const locales = plans.filter((plan) => plan.keys.length > 0 || plan.nested.length > 0);
+    const sources = (await globFiles(config.src, root, { confineTo: root })).map((path) => {
+      const original = readFileSync(path, "utf8");
+
+      return { path, original, ...renameInSource(original, key, to, scope) };
+    });
+    const edited = sources.filter((source) => source.edits.length > 0);
+
+    if (options.write) {
+      for (const { file } of locales) {
+        assertWritable(file, { root });
+      }
+
+      for (const { path } of edited) {
+        assertReplaceable(path, { root });
+      }
+
+      // A file changed since it was read would stop the rename halfway, so all are checked first.
+      for (const { path, original } of [...locales.map(({ file }) => file), ...edited]) {
+        if (original !== undefined && readFileSync(path, "utf8") !== original) {
+          throw new Error(
+            `${relativePath(path)} changed on disk while the command was running; nothing was renamed.`
+          );
+        }
+      }
+    }
+
+    for (const plan of locales) {
+      console.log(chalk.bold(relativePath(plan.file.path)));
+
+      for (const [key, next] of plan.keys) {
+        console.log(`  ${key} → ${next}`);
+      }
+
+      for (const key of plan.nested) {
+        console.log(`  $t() reference in ${key}`);
+      }
+
+      if (options.write) {
+        plan.file.data = plan.data;
+        saveFile(plan.file);
+      }
+    }
+
+    for (const source of edited) {
+      console.log(chalk.bold(relativePath(source.path)));
+
+      for (const { line, before, after } of source.edits) {
+        console.log(`  line ${line}: ${before} → ${after}`);
+      }
+
+      if (options.write) {
+        replaceTextFile(source.path, source.content, source.original, { root });
+      }
+    }
+
+    for (const { file, leftAlone } of plans) {
+      for (const key of leftAlone) {
+        console.warn(
+          chalk.yellow(`${relativePath(file.path)}: left ${key}; rename it too if it is a context form`)
+        );
+      }
+    }
+
+    for (const { path, warnings } of sources) {
+      for (const { line, message } of warnings) {
+        console.warn(chalk.yellow(`${relativePath(path)}:${line} ${message}; check it by hand`));
+      }
+    }
+
+    const count = `${locales.length + edited.length} file${locales.length + edited.length === 1 ? "" : "s"}`;
+    console.log(
+      options.write ? `renamed ${from} to ${to} in ${count}` : `would rename ${from} to ${to} in ${count}`
+    );
+  });
+
+program
   .command("why")
   .description("Show where and how a key is used (exits 1 when nothing uses it)")
   .argument("<key>", "A key of the source locale, e.g. cart.title (or common:cart.title)")
@@ -661,6 +793,32 @@ function parseLocale(value: string): string {
   }
 
   return locale;
+}
+
+function parseKey(value: string): string {
+  const key = value.trim();
+
+  if (!/^[A-Za-z0-9_$-]+(?:\.[A-Za-z0-9_$-]+)*$/.test(key)) {
+    throw new InvalidArgumentError(`"${key}" is not a key such as "cart.title".`);
+  }
+
+  return key;
+}
+
+function parseNamespacedKey(value: string): string {
+  const [namespace, key] = value.trim().split(/:(.*)/s);
+
+  if (key === undefined) {
+    return parseKey(namespace);
+  }
+
+  if (!/^[A-Za-z0-9_-]+$/.test(namespace)) {
+    throw new InvalidArgumentError(
+      `"${value.trim()}" is not a key such as "cart.title" or "shop:cart.title".`
+    );
+  }
+
+  return `${namespace}:${parseKey(key)}`;
 }
 
 function parseLocaleList(value: string): string[] {

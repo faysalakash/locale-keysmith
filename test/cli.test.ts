@@ -1155,6 +1155,137 @@ describe("cli missing --fill", () => {
   });
 });
 
+describe("cli rename", () => {
+  async function createProject(): Promise<string> {
+    const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
+    const files: Record<string, string> = {
+      "locale-keysmith.config.json": JSON.stringify({ roots: ["locales", "src"] }),
+      "locales/en.json":
+        '{\n  "cart": {\n    "title": "Cart"\n  },\n  "summary": "$t(cart.title) total"\n}\n',
+      "locales/de.json": '{\n  "cart.title": "Warenkorb",\n  "summary": "$t(cart.title) gesamt"\n}\n',
+      "src/app.ts": 't("cart.title");\nt(`cart.${id}`);\n'
+    };
+
+    for (const [path, contents] of Object.entries(files)) {
+      await mkdir(dirname(join(project, path)), { recursive: true });
+      await writeFile(join(project, path), contents);
+    }
+
+    return project;
+  }
+
+  it("previews the rename without writing", async () => {
+    const project = await createProject();
+    const before = await readTree(project);
+
+    const { stdout, stderr, code } = await runCli(project, "rename", "cart.title", "basket.title");
+
+    expect(code).toBe(0);
+    expect(stdout).toContain("cart.title → basket.title");
+    expect(stdout).toContain('line 1: "cart.title" → "basket.title"');
+    expect(stdout).toContain("would rename cart.title to basket.title in 3 files");
+    expect(stderr).toContain(
+      `${join("src", "app.ts")}:2 builds keys under "cart." at runtime; check it by hand`
+    );
+    expect(await readTree(project)).toEqual(before);
+  });
+
+  it("renames the key in locale and source files, keeping each file's layout", async () => {
+    const project = await createProject();
+
+    await cli(project, ["rename", "cart", "basket", "--write"]);
+
+    expect(await readFile(join(project, "locales", "en.json"), "utf8")).toBe(
+      '{\n  "basket": {\n    "title": "Cart"\n  },\n  "summary": "$t(basket.title) total"\n}\n'
+    );
+    expect(await readFile(join(project, "locales", "de.json"), "utf8")).toBe(
+      '{\n  "basket.title": "Warenkorb",\n  "summary": "$t(basket.title) gesamt"\n}\n'
+    );
+    expect(await readFile(join(project, "src", "app.ts"), "utf8")).toBe(
+      't("basket.title");\nt(`basket.${id}`);\n'
+    );
+    await cli(project, ["missing"]);
+  });
+
+  it("changes nothing when the new key is taken in any file", async () => {
+    const project = await createProject();
+    await writeFile(
+      join(project, "locales", "de.json"),
+      '{\n  "cart.title": "Warenkorb",\n  "summary": "Summe"\n}\n'
+    );
+    const before = await readTree(project);
+
+    const { stderr, code } = await runCli(project, "rename", "cart.title", "summary", "--write");
+
+    expect(code).toBe(2);
+    expect(stderr).toContain(`${join("locales", "de.json")}: summary is already taken`);
+    expect(await readTree(project)).toEqual(before);
+  });
+
+  it("checks every file can be written before renaming in any", async () => {
+    const project = await createProject();
+    const before = await readTree(project);
+    await chmod(join(project, "src"), 0o555);
+
+    try {
+      const { stderr, code } = await runCli(project, "rename", "cart", "basket", "--write");
+
+      expect(code).toBe(2);
+      expect(stderr).toContain("is not writable");
+      expect(await readTree(project)).toEqual(before);
+    } finally {
+      await chmod(join(project, "src"), 0o755);
+    }
+  });
+
+  it("asks for a namespace when the key is in several, and renames only that one", async () => {
+    const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
+    const files: Record<string, string> = {
+      "locale-keysmith.config.json": JSON.stringify({ roots: ["locales", "src"] }),
+      "locales/en/account.json": '{\n  "title": "Account"\n}\n',
+      "locales/en/home.json": '{\n  "title": "Home"\n}\n',
+      "src/app.ts": 't("account:title"); t("home:title");\n'
+    };
+
+    for (const [path, contents] of Object.entries(files)) {
+      await mkdir(dirname(join(project, path)), { recursive: true });
+      await writeFile(join(project, path), contents);
+    }
+
+    const ambiguous = await runCli(project, "rename", "title", "heading", "--write");
+
+    expect(ambiguous.code).toBe(2);
+    expect(ambiguous.stderr).toContain('"title" is in more than one namespace (account, home); name one');
+
+    await cli(project, ["rename", "account:title", "heading", "--write"]);
+
+    expect(await readFile(join(project, "locales", "en", "account.json"), "utf8")).toBe(
+      '{\n  "heading": "Account"\n}\n'
+    );
+    expect(await readFile(join(project, "locales", "en", "home.json"), "utf8")).toBe(
+      '{\n  "title": "Home"\n}\n'
+    );
+    expect(await readFile(join(project, "src", "app.ts"), "utf8")).toBe(
+      't("account:heading"); t("home:title");\n'
+    );
+  });
+
+  it.each([
+    [["nope", "other"], 'No locale file has the key "nope".'],
+    [["cart", "cart"], "The new key is the same as the old one."],
+    [["cart title", "basket"], '"cart title" is not a key such as "cart.title".']
+  ])("rejects rename %j", async (args, message) => {
+    const project = await createProject();
+    const before = await readTree(project);
+
+    const { stderr, code } = await runCli(project, "rename", ...args, "--write");
+
+    expect(code).toBe(2);
+    expect(stderr).toContain(message);
+    expect(await readTree(project)).toEqual(before);
+  });
+});
+
 describe("cli required locales", () => {
   async function createNamespacedProject(): Promise<string> {
     const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));

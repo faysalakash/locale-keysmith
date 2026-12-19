@@ -61,7 +61,7 @@ const nestingPattern = /\$t\(\s*(["']?)([^"',()\s]+)\1/g;
 const namespaced = /^([A-Za-z0-9_-]+):(.+)$/;
 
 /** A key or prefix found in a file, with the offset where it was found. */
-interface Found {
+export interface Found {
   value: string;
   index: number;
 }
@@ -109,7 +109,7 @@ export function collectKeyUsage(
   usage: KeyUsage = { keys: new Set(), prefixes: new Set() },
   file?: string
 ): KeyUsage {
-  const keyPrefixes = literalMatches(content, keyPrefixPatterns).map((found) => found.value);
+  const prefixes = keyPrefixes(content).map((found) => found.value);
   const lineAt = lineFinder(content);
   const record = (target: Set<string>, { value, index }: Found): void => {
     const reference = file === undefined ? undefined : { file, line: lineAt(index) };
@@ -119,7 +119,7 @@ export function collectKeyUsage(
     // A keyPrefix is not tied to one particular t, so in a file that sets one, every key is
     // recorded both as written and with each prefix. Erring towards "used" keeps
     // remove-unused from deleting keys that are read through the prefixed t.
-    for (const keyPrefix of keyPrefixes) {
+    for (const keyPrefix of prefixes) {
       addKey(usage, target, withKeyPrefix(value, keyPrefix), reference);
     }
   };
@@ -254,7 +254,7 @@ function* usageReasons(key: string, usage: KeyUsage): Generator<UsageReason> {
  * Every string literal in the first argument of each t() call, so the keys of
  * `t(done ? "save" : "cancel")` and `t(["specific", "fallback"])` are all found.
  */
-function callKeys(content: string): Found[] {
+export function callKeys(content: string): Found[] {
   const keys: Found[] = [];
 
   for (const match of content.matchAll(callStart)) {
@@ -302,7 +302,12 @@ function callKeys(content: string): Found[] {
   return keys;
 }
 
-function selectorKeys(content: string): Found[] {
+/** The `keyPrefix` values set in a file, which apply to the keys of its t() calls. */
+export function keyPrefixes(content: string): Found[] {
+  return literalMatches(content, keyPrefixPatterns);
+}
+
+export function selectorKeys(content: string): Found[] {
   return [...content.matchAll(selectorPattern)].map((match) => ({
     value: [...match[2].matchAll(selectorSegment)]
       .map((segment) => segment.slice(1).find((part) => part !== undefined))
