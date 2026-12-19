@@ -1,10 +1,14 @@
 name: Test
 
 on:
-  push:
-    branches: [main]
+  # No run on push to main: the ruleset requires an up-to-date branch, so main gets the tree
+  # the pull request already tested.
   pull_request:
     branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
