@@ -137,11 +137,19 @@ unused draft.placeholder
 | `empty`         | The value is an empty or whitespace-only string, or `null`.                                                                  |
 | `type-mismatch` | The key holds a different kind of value than in the source (text vs. object, text vs. number), however either file nests it. |
 | `placeholder`   | The translation lost, misspelled or added a placeholder such as `{{name}}`, `{count}`, `<0>` or `$t(key)`.                   |
+| `untranslated`  | The translation is the source text unchanged. Only reported with `"checkUntranslated": true`.                                |
 | `unused`        | No source file references the key.                                                                                           |
 
 Placeholders are compared regardless of order and spacing. The text inside an ICU message is
 not compared, since it is translated, and `{{count}}` may differ between plural forms ("One
 item" / "{{count}} items").
+
+With `"checkUntranslated": true` in the config, a translation identical to the source text is
+reported, such as one copied by `missing --fill source`. Text with no words to translate
+(`{{count}}`, `100%`) never is. Keys whose text is the same in every language, like `"OK"` or
+a brand name, go in `allowUntranslated`, which takes the same patterns as `ignoreKeys` but
+still checks those keys for everything else. A regional locale that mostly repeats its source
+(`en-GB` from `en`) is better left with the check off.
 
 It exits with a non-zero status when any issue is found, so it can gate CI. When everything
 is fine it prints `All locale files are healthy.` and exits `0`. Keys matching `ignoreKeys`
@@ -180,7 +188,8 @@ text, `ignoreKeys` are left out, and existing values are never replaced: a key t
 cannot hold is skipped with a warning and stays missing (exit 1).
 
 - `source` copies the source text, so the app shows it until someone translates it. A copied
-  key looks finished to every check.
+  key looks finished unless `"checkUntranslated": true` is set, which makes `health` report it
+  as `untranslated`.
 - `empty` adds `""`. The key is no longer missing, but `health` reports it as `empty` until it
   is translated. i18next renders `""` as blank unless the app sets `returnEmptyString: false`,
   which makes it fall back to the fallback language.
@@ -375,14 +384,16 @@ set either explicitly, which overrides the derived globs:
 
 ### Fields and defaults
 
-| Field              | Default                                                   | Purpose                                                 |
-| ------------------ | --------------------------------------------------------- | ------------------------------------------------------- |
-| `sourceLocale`     | `"en"`                                                    | Locale treated as the source of truth.                  |
-| `roots`            | `["src"]`                                                 | Folders to scan for locale files and source usage.      |
-| `translationFiles` | `<root>/**/*.{json,yml,yaml}` per root                    | Globs for locale files (overrides the derived globs).   |
-| `src`              | `<root>/**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte}` per root | Globs for source files (overrides the derived globs).   |
-| `ignoreKeys`       | `[]`                                                      | Key patterns excluded from audits (`*` wildcard).       |
-| `locales`          | `[]`                                                      | Locales every set of translations must have a file for. |
+| Field               | Default                                                   | Purpose                                                  |
+| ------------------- | --------------------------------------------------------- | -------------------------------------------------------- |
+| `sourceLocale`      | `"en"`                                                    | Locale treated as the source of truth.                   |
+| `roots`             | `["src"]`                                                 | Folders to scan for locale files and source usage.       |
+| `translationFiles`  | `<root>/**/*.{json,yml,yaml}` per root                    | Globs for locale files (overrides the derived globs).    |
+| `src`               | `<root>/**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte}` per root | Globs for source files (overrides the derived globs).    |
+| `ignoreKeys`        | `[]`                                                      | Key patterns excluded from audits (`*` wildcard).        |
+| `locales`           | `[]`                                                      | Locales every set of translations must have a file for.  |
+| `checkUntranslated` | `false`                                                   | Report translations identical to the source in `health`. |
+| `allowUntranslated` | `[]`                                                      | Key patterns whose translation may equal the source.     |
 
 The config is checked before any command runs. Wrong types (`"roots": "src"` instead of
 `["src"]`), a `sourceLocale` that is not a locale code, and unknown fields (with a "did you

@@ -1095,6 +1095,25 @@ describe("cli missing --fill", () => {
     });
   });
 
+  it("reports copied text as untranslated in health when checkUntranslated is on", async () => {
+    const project = await createProject(
+      {
+        "locales/en.json": '{ "cart": { "title": "Your cart" }, "count": "{{count}}", "ok": "OK" }',
+        "locales/de.json": '{ "count": "{{count}}", "ok": "OK" }',
+        "src/app.ts": 't("cart.title"); t("ok"); t("count");'
+      },
+      { checkUntranslated: true, allowUntranslated: ["ok"] }
+    );
+
+    await cli(project, ["health"], 1);
+    await cli(project, ["missing", "--fill", "source", "--write"]);
+
+    const health = await cli(project, ["health"], 1);
+
+    expect(health).toContain("untranslated de cart.title");
+    expect(health).toContain("1 issue found.");
+  });
+
   it("says why it still exits 1 for files it cannot fill, and creates required files", async () => {
     const project = await createProject(
       {

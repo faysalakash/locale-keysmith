@@ -18,6 +18,8 @@ describe("loadConfig", () => {
     expect(config.src).toEqual(["src/**/*.{ts,tsx,js,jsx,mjs,cjs,vue,svelte}"]);
     expect(config.ignoreKeys).toEqual([]);
     expect(config.locales).toEqual([]);
+    expect(config.checkUntranslated).toBe(false);
+    expect(config.allowUntranslated).toEqual([]);
   });
 
   it("derives translationFiles and src from user-provided roots", async () => {
@@ -130,6 +132,18 @@ describe("validateConfig", () => {
       '"sourceLocale" must be a locale code such as "en" or "pt-BR", found "english"'
     );
     expect(() => validateConfig({ sourceLocale: 1 })).toThrow('"sourceLocale" must be a string');
+  });
+
+  it("accepts the untranslated check settings and rejects a non-boolean switch", () => {
+    const config = { checkUntranslated: true, allowUntranslated: ["common.ok"] };
+
+    expect(validateConfig(config)).toEqual(config);
+    expect(() => validateConfig({ checkUntranslated: "yes" })).toThrow(
+      '"checkUntranslated" must be true or false, found "yes"'
+    );
+    expect(() => validateConfig({ allowUntranslated: "common.ok" })).toThrow(
+      '"allowUntranslated" must be an array of strings'
+    );
   });
 
   it("rejects locales that are not locale codes", () => {

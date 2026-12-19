@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findPlaceholders, normalizePlaceholder } from "@/placeholders";
+import { findPlaceholders, normalizePlaceholder, translatableText } from "@/placeholders";
 
 describe("findPlaceholders", () => {
   it("finds every kind of placeholder, in order", () => {
@@ -21,6 +21,15 @@ describe("findPlaceholders", () => {
 
   it("finds nothing in plain text", () => {
     expect(findPlaceholders("Just text, 100% sure")).toEqual([]);
+  });
+});
+
+describe("translatableText", () => {
+  it("drops placeholders but keeps the messages inside ICU plurals and selects", () => {
+    expect(translatableText("{{count}} <0>%s</0> $t(brand)").trim()).toBe("");
+    expect(translatableText("{count, plural, one {# item} other {{name}'s # items}}")).toContain("item");
+    expect(translatableText("{gender, select, male {He} other {They}} left")).toMatch(/He.*They.*left/);
+    expect(translatableText("{count, number}").trim()).toBe("");
   });
 });
 

@@ -23,4 +23,8 @@ export interface LocaleLintConfig {
   ignoreKeys: string[];
   /** Locales every set of translations must have a file for; empty means no requirement. */
   locales: string[];
+  /** Report translations that are identical to the source text. */
+  checkUntranslated: boolean;
+  /** Keys whose translation may be identical to the source text, such as "OK". */
+  allowUntranslated: string[];
 }
