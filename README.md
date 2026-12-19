@@ -8,14 +8,15 @@ Keep your i18n locale files complete and tidy, from the command line or in CI.
 
 locale-keysmith finds your locale files (JSON or YAML), compares every translation with the
 source language, and checks which keys your code still uses. It can then sort the files,
-delete unused keys, and fill in missing translations with Google Translate.
+delete unused keys, and fill in missing translations with Google Translate or a copy of the
+source text.
 
 - **Audit:** one `health` command reports missing, extra, unused, duplicate and empty keys,
   type mismatches, broken placeholders, missing files and unsorted files.
 - **Clean up:** `sort` and `remove-unused` rewrite files while keeping their indentation, line
   endings and YAML comments.
 - **Translate:** fill missing keys via Google Translate, with `{{placeholders}}`, ICU messages
-  and `<0>tags</0>` kept intact.
+  and `<0>tags</0>` kept intact, or offline with the source text or an empty string.
 - **CI-ready:** `--json` output, and exit codes that tell "issues found" apart from "the check
   itself failed".
 - **Zero config:** works out of the box for a `src` folder; `init` writes a config for
@@ -64,7 +65,7 @@ work the same way.
 | `init`          | Write a starter `locale-keysmith.config.json` for this project.                        |
 | `scan`          | List the locale files that were found, with their inferred locale.                     |
 | `health`        | Run every check below plus extra keys, empty values, type mismatches and placeholders. |
-| `missing`       | List keys present in the source locale but missing from the others.                    |
+| `missing`       | List keys present in the source locale but missing from the others, or fill them in.   |
 | `unused`        | List source-locale keys that no source file references.                                |
 | `why <key>`     | Show where and how a key is used.                                                      |
 | `sort`          | Sort every locale file's keys alphabetically (nested too).                             |
@@ -163,6 +164,28 @@ Plural keys follow each language's plural rules, as i18next does: English `item_
 `item_other` means Polish needs `item_one`, `item_few`, `item_many` and `item_other`, while
 Japanese only needs `item_other`. Neither is reported as missing or extra for doing so, and
 `translate` fills plural forms the source language lacks from its `_other` text.
+
+#### Filling missing keys
+
+```bash
+npx locale-keysmith missing --fill source           # preview
+npx locale-keysmith missing --fill source --write   # copy the source text
+npx locale-keysmith missing --fill empty --write    # add each key with ""
+```
+
+`--fill` adds the missing keys without a translation service, so a new source key no longer
+fails `missing` before it is translated. Files the `locales` config calls for are created.
+Keys go where `translate` would put them, plural forms the source lacks get its `_other`
+text, `ignoreKeys` are left out, and existing values are never replaced: a key the target
+cannot hold is skipped with a warning and stays missing (exit 1).
+
+- `source` copies the source text, so the app shows it until someone translates it. A copied
+  key looks finished to every check.
+- `empty` adds `""`. The key is no longer missing, but `health` reports it as `empty` until it
+  is translated. i18next renders `""` as blank unless the app sets `returnEmptyString: false`,
+  which makes it fall back to the fallback language.
+
+`--write` only works with `--fill`, and `--fill` cannot be combined with `--json`.
 
 ### `unused`
 
