@@ -1,18 +1,25 @@
 version: 2
 updates:
   # Keeps the SHA-pinned actions current; Dependabot updates the hash and the version comment.
+  # Monthly, in one PR, to keep CI runs down.
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
 
-  # npm dependencies (pnpm lockfile). Minor and patch updates arrive as one grouped PR a week;
-  # majors get their own PR, since they can break the build (e.g. TypeScript 7 before
-  # typescript-eslint supports it).
+  # npm dependencies (pnpm lockfile). Minor and patch updates arrive as one grouped PR a month,
+  # and security fixes as one grouped PR; majors get their own PR, since they can break the
+  # build (e.g. TypeScript 7 before typescript-eslint supports it).
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
+      interval: monthly
     groups:
       minor-and-patch:
         update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
