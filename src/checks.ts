@@ -1,6 +1,6 @@
 import { filterIgnoredKeys, flattenKeys, getValueByPath, isSorted, leafEntries } from "@/keys";
 import { localeFilePath, parseLocalePath } from "@/locale-path";
-import { findPlaceholders, normalizePlaceholder } from "@/placeholders";
+import { findPlaceholders, normalizePlaceholder, translatableText } from "@/placeholders";
 import type { LocaleFile, LocaleLintConfig, LocaleObject, LocaleValue } from "@/types";
 import { isKeyUsed, usageInNamespace } from "@/usage";
 import type { KeyUsage } from "@/usage";
@@ -30,6 +30,7 @@ export type HealthIssueType =
   | "empty"
   | "type-mismatch"
   | "placeholder"
+  | "untranslated"
   | "unused";
 
 export interface HealthIssue {
@@ -51,7 +52,8 @@ export interface PlaceholderMismatch {
 /** Every issue `health` reports for groups of a source file and its translations. */
 export function healthIssues(
   groups: Array<{ source: LocaleFile; targets: LocaleFile[] }>,
-  config: Pick<LocaleLintConfig, "sourceLocale" | "ignoreKeys" | "locales">,
+  config: Pick<LocaleLintConfig, "sourceLocale" | "ignoreKeys" | "locales"> &
+    Partial<Pick<LocaleLintConfig, "checkUntranslated" | "allowUntranslated">>,
   usage: KeyUsage,
   orphans: Array<{ targets: LocaleFile[] }> = []
 ): HealthIssue[] {
@@ -122,6 +124,14 @@ export function healthIssues(
       )) {
         if (keep([key]).length > 0) {
           issues.push({ type: "placeholder", file, key, placeholders });
+        }
+      }
+
+      if (config.checkUntranslated) {
+        const untranslated = keep(untranslatedKeys(source.data, file.data, leavesOf(file.data)));
+
+        for (const key of filterIgnoredKeys(untranslated, config.allowUntranslated ?? [])) {
+          issues.push({ type: "untranslated", file, key });
         }
       }
     }
@@ -298,6 +308,25 @@ export function duplicateKeys(file: LocaleFile, leaves: Leaves = leafEntries(fil
   }
 
   return [...duplicates];
+}
+
+/**
+ * Keys whose translation is the source text unchanged, such as a key filled with
+ * `missing --fill source`. Text without words to translate, like `{{count}}`, is left out.
+ */
+export function untranslatedKeys(
+  source: LocaleObject,
+  target: LocaleObject,
+  targetLeaves: Leaves = leafEntries(target)
+): string[] {
+  return targetLeaves
+    .filter(([key, text]) => {
+      const fallback = pluralFallbackKey(key);
+      const sourceText = getValueByPath(source, key) ?? (fallback && getValueByPath(source, fallback));
+
+      return typeof text === "string" && text === sourceText && /\p{L}/u.test(translatableText(text));
+    })
+    .map(([key]) => key);
 }
 
 /** Keys whose value is an empty or whitespace-only string, or null. */

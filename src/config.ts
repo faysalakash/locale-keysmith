@@ -11,10 +11,17 @@ export const SOURCE_EXTENSIONS = ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue",
 
 const DEFAULT_ROOTS = ["src"];
 
-const STRING_LIST_FIELDS = ["roots", "translationFiles", "src", "ignoreKeys", "locales"] as const;
+const STRING_LIST_FIELDS = [
+  "roots",
+  "translationFiles",
+  "src",
+  "ignoreKeys",
+  "locales",
+  "allowUntranslated"
+] as const;
 
 // `$schema` is accepted so editors can attach a JSON schema to the file.
-const KNOWN_FIELDS = ["$schema", "sourceLocale", ...STRING_LIST_FIELDS];
+const KNOWN_FIELDS = ["$schema", "sourceLocale", "checkUntranslated", ...STRING_LIST_FIELDS];
 
 function rootGlob(root: string, extensions: string[]): string {
   const clean = root.replace(/^\.\/+/, "").replace(/\/+$/, "");
@@ -33,7 +40,9 @@ export function loadConfig(cwd = process.cwd()): LocaleLintConfig {
     translationFiles: userConfig.translationFiles ?? roots.map((root) => rootGlob(root, LOCALE_EXTENSIONS)),
     src: userConfig.src ?? roots.map((root) => rootGlob(root, SOURCE_EXTENSIONS)),
     ignoreKeys: userConfig.ignoreKeys ?? [],
-    locales: userConfig.locales ?? []
+    locales: userConfig.locales ?? [],
+    checkUntranslated: userConfig.checkUntranslated ?? false,
+    allowUntranslated: userConfig.allowUntranslated ?? []
   });
 }
 
@@ -64,6 +73,10 @@ export function validateConfig(value: unknown): Partial<LocaleLintConfig> {
     } else if (!isLocaleCode(locale)) {
       problems.push(`"sourceLocale" must be a locale code such as "en" or "pt-BR", found "${locale}"`);
     }
+  }
+
+  if ("checkUntranslated" in config && typeof config.checkUntranslated !== "boolean") {
+    problems.push(`"checkUntranslated" must be true or false, found ${describe(config.checkUntranslated)}`);
   }
 
   for (const field of STRING_LIST_FIELDS) {

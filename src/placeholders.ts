@@ -39,6 +39,56 @@ export function findPlaceholders(text: string): string[] {
 }
 
 /**
+ * The words of `text` a translator would translate: placeholders are dropped, except the
+ * messages inside an ICU plural or select, as in `{count, plural, one {# item} other {# items}}`.
+ */
+export function translatableText(text: string): string {
+  let words = "";
+  let index = 0;
+
+  while (index < text.length) {
+    const placeholder = placeholderAt(text, index);
+
+    if (placeholder) {
+      words += ` ${icuMessages(placeholder).map(translatableText).join(" ")} `;
+      index += placeholder.length;
+      continue;
+    }
+
+    words += text[index];
+    index += 1;
+  }
+
+  return words;
+}
+
+function icuMessages(placeholder: string): string[] {
+  if (!placeholder.startsWith("{") || placeholder.startsWith("{{")) {
+    return [];
+  }
+
+  const options = topLevelParts(placeholder.slice(1, -1)).slice(2).join(",");
+  const messages: string[] = [];
+  let depth = 0;
+  let start = 0;
+
+  for (let index = 0; index < options.length; index += 1) {
+    if (options[index] === "{") {
+      depth += 1;
+      start = depth === 1 ? index + 1 : start;
+    } else if (options[index] === "}") {
+      depth -= 1;
+
+      if (depth === 0) {
+        messages.push(options.slice(start, index));
+      }
+    }
+  }
+
+  return messages;
+}
+
+/**
  * The form two placeholders are compared in. Spacing does not matter (`{{ name }}` is
  * `{{name}}`), and an ICU message is reduced to its argument and type, because the text inside
  * `{count, plural, one {# item} other {# items}}` is translated.

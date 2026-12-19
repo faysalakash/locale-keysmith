@@ -735,6 +735,8 @@ function formatIssue(issue: HealthIssue, groups: LocaleGroup[]): string {
       return `${chalk.red("type-mismatch")} ${name} ${issue.key} (${issue.kinds?.source} in the source, ${issue.kinds?.target} here)`;
     case "empty":
       return `${chalk.yellow("empty")} ${name} ${issue.key}`;
+    case "untranslated":
+      return `${chalk.yellow("untranslated")} ${name} ${issue.key}`;
     case "placeholder":
       return `${chalk.red("placeholder")} ${name} ${issue.key} (${describePlaceholders(issue)})`;
     case "missing-file":

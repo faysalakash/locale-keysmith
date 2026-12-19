@@ -11,7 +11,8 @@ import {
   placeholderMismatches,
   withPluralForms,
   pluralFallbackKey,
-  typeMismatches
+  typeMismatches,
+  untranslatedKeys
 } from "@/checks";
 import type { LocaleFile, LocaleObject } from "@/types";
 
@@ -199,6 +200,37 @@ describe("placeholderMismatches", () => {
     expect(placeholderMismatches(source, { cart: { item_few: "{{cnt}} przedmioty" } })).toEqual([
       { key: "cart.item_few", missing: [], unexpected: ["{{cnt}}"] }
     ]);
+  });
+});
+
+describe("untranslatedKeys", () => {
+  const source = {
+    title: "Your cart",
+    ok: "OK",
+    count: "{{count}}",
+    percent: "100%",
+    icu: "{count, plural, one {# item} other {# items}}",
+    greeting: "Hello {{name}}",
+    item_other: "{{count}} items"
+  };
+
+  it("finds text copied from the source, including plural forms filled from _other", () => {
+    const target = {
+      ...source,
+      greeting: "Hallo {{name}}",
+      item_one: "{{count}} Artikel",
+      item_few: "{{count}} items"
+    };
+
+    expect(untranslatedKeys(source, target).sort()).toEqual(["icu", "item_few", "item_other", "ok", "title"]);
+  });
+
+  it("ignores text with no words to translate and keys the source lacks", () => {
+    expect(untranslatedKeys(source, { count: "{{count}}", percent: "100%", extra: "Your cart" })).toEqual([]);
+  });
+
+  it("compares keys as i18next reads them", () => {
+    expect(untranslatedKeys({ cart: { title: "Cart" } }, { "cart.title": "Cart" })).toEqual(["cart.title"]);
   });
 });
 
