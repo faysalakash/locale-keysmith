@@ -4,11 +4,18 @@ import { createRequire } from "node:module";
 import { join, relative } from "node:path";
 import chalk from "chalk";
 import { Command, CommanderError, InvalidArgumentError, Option } from "commander";
-import { healthIssues, missingKeys, missingLocaleFiles, removableKeys, unusedKeys } from "@/checks";
+import {
+  absentLocaleFiles,
+  healthIssues,
+  missingKeys,
+  missingLocaleFiles,
+  removableKeys,
+  unusedKeys
+} from "@/checks";
 import type { HealthIssue } from "@/checks";
 import { CONFIG_FILENAME, loadConfig } from "@/config";
 import { detectConfig } from "@/init";
-import { filterIgnoredKeys, flattenKeys, getValueByPath, sortObjectKeys } from "@/keys";
+import { filterIgnoredKeys, flattenKeys, getValueByPath, setValueByKeyChain, sortObjectKeys } from "@/keys";
 import { assertWritable, readLocaleFile, writeLocaleFile } from "@/parser";
 import { applyChanges, planRemoval, planSort } from "@/plan";
 import type { FileChange } from "@/plan";
@@ -139,9 +146,26 @@ program
     "Find keys missing from non-source locales, and files missing for the configured locales (exits 1 when any are missing)"
   )
   .option("--json", "Print the result as JSON")
-  .action(async (options: { json?: boolean }) => {
+  .addOption(
+    new Option("--fill <value>", "Add the missing keys with the source text or an empty string")
+      .choices(["source", "empty"])
+      .conflicts("json")
+  )
+  .option("--write", "Write the filled keys to disk (with --fill)")
+  .action(async (options: { json?: boolean; fill?: FillValue; write?: boolean }) => {
+    if (options.write && !options.fill) {
+      throw new Error("--write only works together with --fill.");
+    }
+
     const config = loadConfig();
     const { groups, orphans } = await loadAllGroups(config.sourceLocale);
+
+    if (options.fill) {
+      fillMissingKeys(groups, orphans, config, options.fill, Boolean(options.write));
+
+      return;
+    }
+
     const absent = missingLocaleFiles(groups, orphans, config);
     const results = groups.flatMap(({ source, targets }) => {
       const sourceKeys = filterIgnoredKeys(flattenKeys(source.data), config.ignoreKeys);
@@ -513,6 +537,96 @@ program.parseAsync().catch((error: unknown) => {
 });
 
 type SourcedGroup = LocaleGroup & { source: LocaleFile };
+
+type FillValue = "source" | "empty";
+
+/**
+ * Adds each target's missing keys, with the source text or an empty string, creating the files
+ * the configured `locales` call for. Keys are placed as `translate` places them; a key the
+ * target cannot hold, or one with no source text, is skipped and left missing.
+ */
+function fillMissingKeys(
+  groups: SourcedGroup[],
+  orphans: LocaleGroup[],
+  config: LocaleLintConfig,
+  fill: FillValue,
+  write: boolean
+): void {
+  const jobs = groups.flatMap(({ source, targets }) => {
+    const sourceKeys = filterIgnoredKeys(flattenKeys(source.data), config.ignoreKeys);
+
+    return [...targets, ...absentLocaleFiles({ source, targets }, config.locales)].map((target) => {
+      const missing = missingKeys(sourceKeys, target, config.ignoreKeys);
+
+      return { target, missing, plan: planTranslation(source.data, target.data, missing) };
+    });
+  });
+  // A set of translations without its source file has nothing to copy from.
+  const unfillable = missingLocaleFiles([], orphans, config);
+  let left = unfillable.length;
+
+  for (const file of unfillable) {
+    console.log(
+      chalk.red(
+        `${file.locale}: no file: ${relativePath(file.path)} does not exist and has no source to fill it from`
+      )
+    );
+  }
+
+  if (write) {
+    for (const { target } of jobs.filter(
+      (job) => job.plan.entries.length > 0 || job.target.original === undefined
+    )) {
+      assertWritable(target, { root: process.cwd() });
+    }
+  }
+
+  for (const { target, missing, plan } of jobs) {
+    const name = label(target, groups);
+    // A file the locales config calls for is created even when the source has nothing to copy.
+    const created = target.original === undefined;
+    const planned = new Set([...plan.entries, ...plan.conflicts].map(({ key }) => key));
+
+    for (const { key, reason } of plan.conflicts) {
+      console.warn(chalk.yellow(`${name}: skipped ${key} (${reason})`));
+    }
+
+    for (const key of missing.filter((key) => !planned.has(key))) {
+      console.warn(chalk.yellow(`${name}: skipped ${key} (the source has no text to copy)`));
+    }
+
+    if (missing.length === 0 && !created) {
+      console.log(chalk.green(`${name}: no missing keys`));
+      continue;
+    }
+
+    left += write ? missing.length - plan.entries.length : missing.length + (created ? 1 : 0);
+
+    if (plan.entries.length === 0 && !created) {
+      continue;
+    }
+
+    const count = `${plan.entries.length} key${plan.entries.length === 1 ? "" : "s"}`;
+    const where = relativePath(target.path);
+
+    if (!write) {
+      console.log(`${name}: would ${created ? `create ${where} with` : "fill"} ${count}`);
+      continue;
+    }
+
+    for (const { chain, text } of plan.entries) {
+      setValueByKeyChain(target.data, chain, fill === "source" ? text : "");
+    }
+
+    target.data = sortObjectKeys(target.data);
+    saveFile(target);
+    console.log(`${name}: ${created ? `created ${where} with` : "filled"} ${count}`);
+  }
+
+  if (left > 0) {
+    process.exitCode = EXIT_ISSUES;
+  }
+}
 
 /** Locale files grouped by what they translate; groups without a source file are skipped. */
 async function loadGroups(sourceLocale: string): Promise<SourcedGroup[]> {

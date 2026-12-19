@@ -997,6 +997,145 @@ describe("cli translate --write", () => {
   });
 });
 
+describe("cli missing --fill", () => {
+  async function createProject(files: Record<string, string>, config: object = {}): Promise<string> {
+    const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
+    const all = {
+      "locale-keysmith.config.json": JSON.stringify({ roots: ["locales", "src"], ...config }),
+      ...files
+    };
+
+    for (const [path, contents] of Object.entries(all)) {
+      await mkdir(dirname(join(project, path)), { recursive: true });
+      await writeFile(join(project, path), contents);
+    }
+
+    return project;
+  }
+
+  async function readJson(path: string): Promise<unknown> {
+    return JSON.parse(await readFile(path, "utf8"));
+  }
+
+  const english =
+    '{ "cart.title": "Your cart", "greeting": { "hello": "Hello {{name}}" }, "debug": "Debug" }';
+
+  it("previews the filled and created files without writing", async () => {
+    const project = await createProject(
+      { "locales/en.json": english, "locales/de.json": '{ "debug": "Debug" }' },
+      { locales: ["en", "de", "fr"] }
+    );
+    const before = await readTree(project);
+
+    const stdout = await cli(project, ["missing", "--fill", "source"], 1);
+
+    expect(stdout).toContain("de: would fill 2 keys");
+    expect(stdout).toContain(`fr: would create ${join("locales", "fr.json")} with 3 keys`);
+    expect(await readTree(project)).toEqual(before);
+  });
+
+  it("copies the source text with the source layout and plural forms of each language", async () => {
+    const project = await createProject(
+      {
+        "locales/en.json":
+          '{ "cart.title": "Your cart", "item_one": "{{count}} item", "item_other": "{{count}} items", "debug": "Debug" }',
+        "locales/pl.json": '{ "item_one": "{{count}} przedmiot" }'
+      },
+      { locales: ["en", "pl", "ja"], ignoreKeys: ["debug"] }
+    );
+
+    const stdout = await cli(project, ["missing", "--fill", "source", "--write"]);
+
+    expect(stdout).toContain("pl: filled 4 keys");
+    expect(await readJson(join(project, "locales", "pl.json"))).toEqual({
+      "cart.title": "Your cart",
+      item_few: "{{count}} items",
+      item_many: "{{count}} items",
+      item_one: "{{count}} przedmiot",
+      item_other: "{{count}} items"
+    });
+    expect(await readJson(join(project, "locales", "ja.json"))).toEqual({
+      "cart.title": "Your cart",
+      item_other: "{{count}} items"
+    });
+    await cli(project, ["missing"]);
+  });
+
+  it("adds empty strings that health still reports as empty", async () => {
+    const project = await createProject({
+      "locales/en.json": '{ "greeting": { "hello": "Hello", "bye": "Bye" } }',
+      "locales/de.json": '{ "greeting": { "hello": "Hallo" } }',
+      "src/app.ts": 't("greeting.hello"); t("greeting.bye");'
+    });
+
+    await cli(project, ["missing", "--fill", "empty", "--write"]);
+
+    expect(await readJson(join(project, "locales", "de.json"))).toEqual({
+      greeting: { bye: "", hello: "Hallo" }
+    });
+    await cli(project, ["missing"]);
+    expect(await cli(project, ["health"], 1)).toContain("empty de greeting.bye");
+  });
+
+  it("leaves a key the target cannot hold missing and exits 1", async () => {
+    const project = await createProject({
+      "locales/en.json": english,
+      "locales/de.json": '{\n  "greeting": "Hallo"\n}\n'
+    });
+
+    const { stdout, stderr, code } = await runCli(project, "missing", "--fill", "source", "--write");
+
+    expect(code).toBe(1);
+    expect(stderr).toContain("de: skipped greeting.hello (the target has text at greeting)");
+    expect(stdout).toContain("de: filled 2 keys");
+    expect(await readJson(join(project, "locales", "de.json"))).toEqual({
+      "cart.title": "Your cart",
+      debug: "Debug",
+      greeting: "Hallo"
+    });
+  });
+
+  it("says why it still exits 1 for files it cannot fill, and creates required files", async () => {
+    const project = await createProject(
+      {
+        "locales/en/empty.json": "{}",
+        "locales/en/common.json": '{ "a": "Hello" }',
+        "locales/de/legacy.json": '{ "old": "Alt" }'
+      },
+      { locales: ["en", "de"] }
+    );
+
+    const { stdout, code } = await runCli(project, "missing", "--fill", "source", "--write");
+
+    expect(code).toBe(1);
+    expect(stdout).toContain(
+      `en: no file: ${join("locales", "en", "legacy.json")} does not exist and has no source to fill it from`
+    );
+    expect(await readJson(join(project, "locales", "de", "empty.json"))).toEqual({});
+    expect(await readJson(join(project, "locales", "de", "common.json"))).toEqual({ a: "Hello" });
+  });
+
+  it("checks every target can be written before filling any", async () => {
+    const project = await createProject({
+      "locales/en/common.json": '{ "a": "Hello" }',
+      "locales/de/common.json": "{}",
+      "locales/fr/common.json": "{}"
+    });
+    const before = await readTree(project);
+    await chmod(join(project, "locales", "fr"), 0o555);
+
+    try {
+      const { stderr, code } = await runCli(project, "missing", "--fill", "source", "--write");
+
+      expect(code).toBe(2);
+      expect(stderr).toContain("is not writable");
+      expect(await readTree(project)).toEqual(before);
+    } finally {
+      await chmod(join(project, "locales", "fr"), 0o755);
+    }
+  });
+});
+
 describe("cli required locales", () => {
   async function createNamespacedProject(): Promise<string> {
     const project = await mkdtemp(join(tmpdir(), "locale-keysmith-"));
@@ -1165,6 +1304,21 @@ describe("cli usage errors", () => {
     expect(code).toBe(2);
     expect(stderr).toContain(message);
     expect(stdout).toBe("");
+  });
+
+  it.each([
+    [["--write"], "--write only works together with --fill."],
+    [["--fill", "source", "--json"], "'--fill <value>' cannot be used with option '--json'"],
+    [["--fill", "copy"], "Allowed choices are source, empty."]
+  ])("rejects missing %j without writing", async (args, message) => {
+    const project = await createProjectCopy();
+    const before = await readTree(project);
+
+    const { stderr, code } = await runCli(project, "missing", ...args);
+
+    expect(code).toBe(2);
+    expect(stderr).toContain(message);
+    expect(await readTree(project)).toEqual(before);
   });
 
   it("exits 2 for an unknown command and 0 for --help", async () => {
