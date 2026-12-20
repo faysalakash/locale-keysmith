@@ -41,6 +41,30 @@ describe("globFiles", () => {
     ]);
   });
 
+  it("leaves out files under a linked folder even when it points inside the confining directory", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lk-glob-"));
+    await write(root, "locales/v2/de.json");
+    await symlink(join(root, "locales", "v2"), join(root, "locales", "current"));
+
+    expect(await globFiles(["locales/**/*.json"], root, { confineTo: root })).toEqual([
+      join(root, "locales", "v2", "de.json")
+    ]);
+  });
+
+  it("reads glob characters in the project path literally in absolute patterns", async () => {
+    const root = join(await mkdtemp(join(tmpdir(), "lk-glob-")), "[app]");
+    await write(root, "src/a.json");
+    await write(root, "src/b.json");
+
+    expect((await globFiles([join(root, "src", "*.json")], root)).sort()).toEqual([
+      join(root, "src", "a.json"),
+      join(root, "src", "b.json")
+    ]);
+    expect(await globFiles(["src/*.json", `!${join(root, "src", "b.json")}`], root)).toEqual([
+      join(root, "src", "a.json")
+    ]);
+  });
+
   it("exposes the ignored directory list", () => {
     expect(IGNORED_DIRECTORIES).toContain("**/node_modules/**");
     expect(IGNORED_DIRECTORIES).toContain("**/dist/**");
